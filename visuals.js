@@ -85,6 +85,7 @@ function hashStr(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.
 function seeded(seed) { let s = seed || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 function avatarSvg(d, size = 56, mood) {
   if (d.disguise) return disguiseSvg(d, size, mood);
+  if (d.spouse && typeof figAvatar === 'function') return figAvatar(d.look || spouseLookOf(d), size);
   const r = seeded(hashStr(d.name + '|' + d.id));
   const pk = arr => arr[Math.floor(r() * arr.length)];
   const w = d.g === 'w';

@@ -929,7 +929,7 @@ function makeSpouse() {
   const w = Math.random() < 0.5;
   return { id: nextId(), g: w ? 'w' : 'm', name: pick(w ? FIRST_NAMES_W : FIRST_NAMES_M), age: rint(50, 72), mood: 80, no: 0, since: G ? G.day : 0, lastWish: G ? G.day : 0 };
 }
-const spouseAnim = sp => ({ id: sp.id, name: sp.name, g: sp.g, age: sp.age, mood: sp.mood });
+const spouseAnim = sp => ({ id: sp.id, name: sp.name, g: sp.g, age: sp.age, mood: sp.mood, spouse: true, look: sp.look ? JSON.parse(JSON.stringify(sp.look)) : undefined });
 function familyDay(p) {
   const sp = p.spouse;
   if (!sp) {   // nach einer Scheidung lernt man irgendwann jemand Neues kennen

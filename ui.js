@@ -704,11 +704,15 @@ const ACTIONS = {
   },
   renameSpouse() {
     const p = curP(), sp = p.spouse; if (!sp) return;
-    showModal({ title: '💍 Ihr Ehepartner', body: `<div class="center">${avatarSvg(spouseAnim(sp), 140)}</div>
+    const keepName = b => { const v = b.querySelector('#spName').value.trim(); if (v) sp.name = v; };
+    showModal({ title: '💍 Ihr Ehepartner', body: `<div style="display:flex;justify-content:center">${playerSvg(spouseLookOf(sp), 150, 'blink')}</div>
       <p>Verheiratet seit ${fmtDate(sp.since)}</p>
       <p class="small muted">Ab und zu wünscht sich ${esc(sp.name)} etwas. Wer Nein sagt, riskiert die Scheidung – mit Abfindung und Unterhalt! Man weiß nie, welches Nein das eine zu viel ist …</p>
       <label>Name<br><input id="spName" maxlength="24" value="${esc(sp.name)}" style="font-size:1.2rem;padding:.4rem .6rem;width:100%"></label>`,
-      buttons: [{ label: 'Speichern', cls: 'primary', act: b => { const v = b.querySelector('#spName').value.trim(); if (v) { sp.name = v; save(); render(); } } }, { label: 'Schließen' }] });
+      buttons: [{ label: '🎨 Aussehen ändern', act: b => { keepName(b); save(); render();
+          openCreator(spouseLookOf(sp), sp.name, L => { sp.look = L; sp.g = L.g; save(); render(); toast(`${sp.name} hat ein neues Aussehen!`); ACTIONS.renameSpouse(); },
+            ['Hallo Schatz!', 'Gefalle ich dir so?', 'Na, wie sehe ich aus?', 'Für dich mach ich mich doch gern schick!']); } },
+        { label: 'Speichern', cls: 'primary', act: b => { keepName(b); save(); render(); } }, { label: 'Schließen' }] });
   },
   toggleLog() { UI.logAll = !UI.logAll; render(); },
   toNewGame() { const el = document.getElementById('newgame'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); },

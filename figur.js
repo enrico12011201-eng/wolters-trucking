@@ -20,13 +20,29 @@ function randomLook(seed, g) {
   const r = seeded(hashStr(String(seed))), pk = n => Math.floor(r() * n);
   g = g || (r() < 0.5 ? 'm' : 'w');
   return { g, skin: pk(6), eyes: pk(10), mouth: pk(6), hair: g === 'w' ? [5, 6, 7, 4][pk(4)] : [1, 2, 3, 4, 9][pk(5)], hairColor: pk(9),
-    hat: r() < 0.3 ? 1 + pk(10) : 0, glasses: r() < 0.3 ? 1 + pk(6) : 0, neck: r() < 0.4 ? 1 + pk(5) : 0, beard: g === 'm' && r() < 0.35 ? 1 + pk(4) : 0, shirt: SHIRTS[pk(SHIRTS.length)] };
+    hat: r() < 0.3 ? 1 + pk(10) : 0, glasses: r() < 0.3 ? 1 + pk(6) : 0, neck: r() < 0.4 ? 1 + pk(5) : 0, beard: g === 'm' && r() < 0.35 ? 1 + pk(4) : 0, beardColor: -1, shirt: SHIRTS[pk(SHIRTS.length)] };
 }
 const lookOf = p => p.look || (p.look = randomLook(p.name + p.id));
+// Bartfarbe: eigene Farbe oder (-1 / nicht gesetzt) wie die Haare
+const beardColorIdx = L => (L.beardColor >= 0 && HAIR_COLORS[L.beardColor] ? L.beardColor : L.hairColor);
+// Ehepartner: eigenes Aussehen (im Editor anpassbar), sonst ein festes Zufallsaussehen
+function spouseLookOf(sp) {
+  if (sp.look) return sp.look;
+  const L = randomLook('ehe' + sp.id, sp.g);
+  L.hat = 0;
+  if (sp.age >= 60) L.hairColor = sp.id % 2 ? 7 : 8;
+  return L;
+}
+// Figur als rundes Porträt (wie die Fahrer-Bilder)
+function figAvatar(L, size = 56) {
+  const inner = playerSvg(L, size).replace(/^<svg[^>]*>|<\/svg>$/g, '').replace(/<g class="m-open">[\s\S]*?<\/g>/, '');
+  return `<svg class="avatar" viewBox="-20 -10 240 240" width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="100" cy="110" r="120" fill="#efe0ef"/>${inner}</svg>`;
+}
 
 // ---------- Bauteile (viewBox -20 -60 240 280, Kopfmitte 100/110) ----------
 function eyesSvg(t, L) {
-  const hc = HAIR_COLORS[L.hairColor][1], brow = L.hair === 0 && !L.beard ? '#5a4030' : hc;
+  const hc = HAIR_COLORS[L.hairColor][1], brow = L.hair === 0 ? (L.beard ? HAIR_COLORS[beardColorIdx(L)][1] : '#5a4030') : hc;
   const lash = L.g === 'w' ? `<path d="M70 98 l-5 -4 M73 96 l-3 -5 M130 98 l5 -4 M127 96 l3 -5" stroke="#222" stroke-width="2" stroke-linecap="round"/>` : '';
   let B = '';
   const brows = (dy = 0, tilt = 0) => (B = `<path d="M70 ${88 + dy + tilt} Q80 ${83 + dy} 90 ${88 + dy - tilt}" stroke="${brow}" stroke-width="4" fill="none" stroke-linecap="round"/>
@@ -132,6 +148,7 @@ function neckSvg(t) {
 function playerSvg(L, size = 120, cls = '') {
   L = L || randomLook('x');
   const skin = SKINS[L.skin] || SKINS[1], hc = HAIR_COLORS[L.hairColor] ? HAIR_COLORS[L.hairColor][1] : '#4a2f1d';
+  const bc = HAIR_COLORS[beardColorIdx(L)] ? HAIR_COLORS[beardColorIdx(L)][1] : hc;
   const hideHair = L.hat === 3;
   const w = L.g === 'w' ? 49 : 52;
   return `<svg class="figure ${cls}" viewBox="-20 -60 240 290" width="${size}" height="${size * 290 / 240}" xmlns="http://www.w3.org/2000/svg">
@@ -144,7 +161,7 @@ function playerSvg(L, size = 120, cls = '') {
     ${L.g === 'w' ? '<circle cx="70" cy="126" r="7" fill="#f29b9b" opacity=".45"/><circle cx="130" cy="126" r="7" fill="#f29b9b" opacity=".45"/>' : ''}
     ${eyesSvg(L.eyes, L)}
     <path d="M100 110 Q94 124 100 127" stroke="#a5704f" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-    ${beardSvg(L.beard, hc)}
+    <g stroke="#00000030" stroke-width="2">${beardSvg(L.beard, bc)}</g>
     <g class="mouth">${mouthSvg(L.mouth)}</g>
     ${hideHair ? '' : hairFront(L.hair, hc)}
     ${glassesSvg(L.glasses)}
@@ -154,7 +171,7 @@ function playerSvg(L, size = 120, cls = '') {
 }
 
 // ---------- Figuren-Editor ----------
-function openCreator(look, name, onDone) {
+function openCreator(look, name, onDone, lines) {
   const L = JSON.parse(JSON.stringify(look));
   const back = showModal({ title: `🎨 Figur gestalten – ${esc(name)}`, wide: true, body: '<div class="creator"></div>',
     buttons: [{ label: '🎲 Zufall', keepOpen: true, act: () => { Object.assign(L, randomLook(Math.random(), L.g)); draw(); } },
@@ -175,6 +192,7 @@ function openCreator(look, name, onDone) {
         ${row('Frisur', 'hair', HAIR_NAMES, '20 20 160 140')}
         <div class="crow"><h4>Haarfarbe</h4><div class="chips">${HAIR_COLORS.map(([n, c], i) => `<button class="sw ${L.hairColor === i ? 'on' : ''}" style="background:${c}" data-k="hairColor" data-v="${i}" title="${n}"></button>`).join('')}</div></div>
         ${row('Bart', 'beard', BEARD_NAMES, '40 80 120 120')}
+        ${L.beard ? `<div class="crow"><h4>Bartfarbe</h4><div class="chips"><button class="chip txt ${L.beardColor >= 0 ? '' : 'on'}" data-k="beardColor" data-v="-1">wie die Haare</button>${HAIR_COLORS.map(([n, c], i) => `<button class="sw ${L.beardColor === i ? 'on' : ''}" style="background:${c}" data-k="beardColor" data-v="${i}" title="${n}"></button>`).join('')}</div></div>` : ''}
         ${row('Kopfbedeckung', 'hat', HAT_NAMES, '-20 -50 240 200')}
         ${row('Brille', 'glasses', GLASSES_NAMES, '45 80 110 50')}
         ${row('Am Hals', 'neck', NECK_NAMES, '50 160 100 80')}
@@ -184,7 +202,7 @@ function openCreator(look, name, onDone) {
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-k]');
     if (b) { const k = b.dataset.k, v = b.dataset.v; L[k] = ['g', 'shirt'].includes(k) ? v : Number(v); const sc = root.querySelector('.copts').scrollTop; draw(); root.querySelector('.copts').scrollTop = sc; return; }
-    if (e.target.closest('[data-test]')) talkIn(root.querySelector('.figwrap'), pick(['Hallo! Ich bin der neue Chef!', 'Sehe ich nicht toll aus?', 'Auf geht’s, Kollegen!']));
+    if (e.target.closest('[data-test]')) talkIn(root.querySelector('.figwrap'), pick(lines || ['Hallo! Ich bin der neue Chef!', 'Sehe ich nicht toll aus?', 'Auf geht’s, Kollegen!']));
   });
   draw();
 }
@@ -192,7 +210,7 @@ function openCreator(look, name, onDone) {
 // ---------- Figur am linken Rand ----------
 const buddyEl = () => document.getElementById('buddy');
 function spouseLine(p) {
-  if (p.spouse) return `<div class="bspouse clickable" data-act="renameSpouse" title="Name ändern">💍 ${esc(p.spouse.name)}</div>`;
+  if (p.spouse) return `<div class="bspouse clickable" data-act="renameSpouse" title="Ehepartner ansehen und anpassen">${figAvatar(spouseLookOf(p.spouse), 46)} <span>💍 ${esc(p.spouse.name)}</span></div>`;
   if (p.ex) return `<div class="bspouse ex">💔 geschieden${p.alimony ? `<br><small>Unterhalt: noch ${p.alimony.months} Mon.</small>` : ''}</div>`;
   return '';
 }
@@ -202,7 +220,7 @@ function renderBuddy() {
   if (!G) { el.innerHTML = ''; document.body.classList.remove('ingame'); return; }
   document.body.classList.add('ingame');
   const p = curP();
-  const sig = JSON.stringify([lookOf(p), companyOf(p), logoOf(p), p.spouse ? p.spouse.name : p.ex || '', p.alimony ? p.alimony.months : 0]);
+  const sig = JSON.stringify([lookOf(p), companyOf(p), logoOf(p), p.spouse ? [p.spouse.name, spouseLookOf(p.spouse)] : p.ex || '', p.alimony ? p.alimony.months : 0]);
   if (el.dataset.pid === String(p.id) && el.dataset.look === sig) { el.querySelector('.bcash').textContent = eur(p.cash); return; }
   el.dataset.pid = p.id; el.dataset.look = sig;
   el.innerHTML = `<div class="btop"><div class="blogo clickable" data-act="editCompany" title="Firmenname & Logo ändern">${logoSvg(logoOf(p), logoColorOf(p), 70)}</div>
