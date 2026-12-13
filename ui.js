@@ -67,13 +67,18 @@ function renderSetup() {
       <label>Firmensitz<select id="phq${i}">${cityOpts(S.hqs[i])}</select></label></div></div>`;
   }
   app.innerHTML = `<div class="setup">
-    <div class="card hero">
-      <img class="hero-img" src="img/trucks/hero.png" alt="" onerror="this.remove()">
-      <h1>Wolters Trucking</h1>
-      <p class="muted">Die Speditions-Simulation – bauen Sie Ihre eigene Spedition in Deutschland auf!</p>
-      ${hasSave ? '<button class="primary huge" data-act="continue">▶ Weiterspielen</button>' : ''}
+    <div class="card title-hero">
+      <img class="title-img" src="img/title.jpg" alt="">
+      <div class="title-shade"></div>
+      <div class="title-text">
+        <div class="title-kicker">Die Speditions-Simulation</div>
+        <h1>Wolters <span>Trucking</span></h1>
+        <p>Bauen Sie Ihre eigene Spedition auf – vom ersten kleinen LKW bis zur großen Flotte quer durch Deutschland!</p>
+        <div class="title-btns">${hasSave ? '<button class="primary huge" data-act="continue">▶ Weiterspielen</button>' : ''}
+          <button class="${hasSave ? 'ghost light' : 'primary'} huge" data-act="toNewGame">🚚 Neues Spiel</button></div>
+      </div>
     </div>
-    <div class="card">
+    <div class="card" id="newgame">
       <h2>Neues Spiel</h2>
       <p>Wie viele Personen spielen mit? <span class="muted">(Abwechselnd am selben Computer)</span></p>
       <div class="row">${[1, 2, 3, 4, 5, 6, 7, 8].map(n => `<button class="${n === S.n ? 'primary' : 'ghost'}" data-act="setupN" data-arg="${n}">${n}</button>`).join('')}</div>
@@ -706,6 +711,7 @@ const ACTIONS = {
       buttons: [{ label: 'Speichern', cls: 'primary', act: b => { const v = b.querySelector('#spName').value.trim(); if (v) { sp.name = v; save(); render(); } } }, { label: 'Schließen' }] });
   },
   toggleLog() { UI.logAll = !UI.logAll; render(); },
+  toNewGame() { const el = document.getElementById('newgame'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   driverTab(arg) { UI.driverTab = arg; render(); },
   skipApplicant(arg) { const p = curP(); p.skipped = [...(p.skipped || []), Number(arg)]; save(); render(); toast('Absage verschickt.'); },
   hire(arg) {
