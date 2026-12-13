@@ -1,0 +1,21 @@
+BRUMMI-KONTOR – Die Speditions-Simulation
+=========================================
+
+Installieren (einmalig):
+  1. Den ganzen Ordner "brummi-kontor" auf den Computer kopieren
+     (z. B. nach "Dokumente"). Den Ordner danach nicht mehr verschieben.
+  2. Doppelklick auf "INSTALLIEREN.bat".
+  3. Auf dem Desktop liegt jetzt "Wolters Trucking" mit einem LKW-Symbol.
+
+Spielen:
+  - Doppelklick auf "Wolters Trucking" auf dem Desktop.
+  - Das Spiel speichert automatisch nach jedem Spieltag.
+  - Schrift zu klein? Oben die Knöpfe "A+" und "A−" benutzen.
+  - Spielanleitung: im Spiel unter "☰ Menü" → "Spielanleitung".
+
+Spielstand sichern / auf anderen Computer mitnehmen:
+  - Im Spiel: "☰ Menü" → "Spielstand als Datei sichern".
+  - Auf dem anderen Computer: "Spielstand aus Datei laden".
+
+Benötigt: Windows 10/11 mit Microsoft Edge (ist normalerweise schon dabei).
+Kein Internet nötig.

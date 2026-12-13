@@ -1,0 +1,213 @@
+'use strict';
+// =====================================================================
+//  Wolters Trucking – Extras: Zeitungs-Wurf, Rückgängig, Pokale, Statistik,
+//  Telefon, Kalender, Firmen-Ausbau, Gebrauchte LKWs
+// =====================================================================
+
+// ---------- Die Zeitung wird geworfen ----------
+function throwPaper(onOpen) {
+  const back = document.createElement('div');
+  back.className = 'paperthrow';
+  back.innerHTML = `<div class="roll-shadow"></div>
+    <div class="roll"><div class="roll-body"><span>Der Brummi-Bote</span></div><i class="band"></i><i class="band b2"></i><div class="roll-end"></div></div>
+    <div class="roll-hint">📰 Die Zeitung ist da!</div>`;
+  modalRoot.appendChild(back);
+  setTimeout(() => back.classList.add('landed'), 820);
+  // öffnet sich von selbst, kurz nach der Landung
+  setTimeout(() => { back.classList.add('opening'); setTimeout(() => { back.remove(); onOpen(); }, 650); }, 1900);
+}
+
+// ---------- Rückgängig (alle anderen Spieler müssen zustimmen) ----------
+const UNDO = { stack: [], last: null, key: null };
+const undoKey = () => G ? `${G.day}|${G.cur}` : null;
+function undoTrack() {
+  if (!G) { UNDO.stack = []; UNDO.last = null; UNDO.key = null; return; }
+  const snap = JSON.stringify(G), key = undoKey();
+  if (key !== UNDO.key) { UNDO.key = key; UNDO.stack = []; UNDO.last = snap; UNDO.top = topOf(); }
+  else if (snap !== UNDO.last) {
+    const p = curP(), top = p.log[0], topTxt = top ? top.day + top.text : '';
+    const prev = JSON.parse(UNDO.last), pp = prev.players[prev.cur];
+    UNDO.stack.push({ snap: UNDO.last, label: topTxt !== UNDO.top && top && top.day === G.day ? top.text : '', cash: pp ? pp.cash : null });
+    UNDO.top = topTxt;
+    if (UNDO.stack.length > 15) UNDO.stack.shift();
+    UNDO.last = snap;
+  }
+  const b = document.querySelector('[data-act=undo]');
+  if (b) { b.disabled = !UNDO.stack.length; b.title = UNDO.stack.length ? 'Letzten Schritt zurücknehmen' : 'Heute gibt es noch nichts zurückzunehmen'; }
+}
+const topOf = () => { const t = G && curP().log[0]; return t ? t.day + t.text : ''; };
+{ const baseRender = render; render = function () { baseRender(); undoTrack(); }; }
+// erst nach Zeitung und Entscheidungen am Morgen beginnt der „Rückgängig-Zeitraum“
+{ const baseAfter = afterTurnStart; afterTurnStart = function () { if (G) { UNDO.key = undoKey(); UNDO.stack = []; UNDO.last = JSON.stringify(G); UNDO.top = topOf(); undoTrack(); } baseAfter(); }; }
+function doUndo() {
+  const e = UNDO.stack.pop(); if (!e) return;
+  G = JSON.parse(e.snap); UNDO.last = e.snap; UNDO.key = undoKey();
+  save(); closeAllModals(); render(); toast('↩️ Letzter Schritt wurde zurückgenommen.');
+}
+ACTIONS.undo = () => {
+  const e = UNDO.stack[UNDO.stack.length - 1]; if (!e) { toast('Heute gibt es noch nichts zurückzunehmen.'); return; }
+  const p = curP(), others = activePlayers().filter(q => q !== p);
+  const what = (e.label ? `„${esc(e.label)}“` : 'den letzten Schritt') + (e.cash !== null && Math.round(e.cash) !== Math.round(p.cash) ? ` <span class="muted">(Kontostand danach wieder ${eur(e.cash)})</span>` : '');
+  if (!others.length) {
+    showModal({ title: '↩️ Rückgängig machen?', body: `<p class="big2">Möchten Sie ${what} zurücknehmen?</p>`,
+      buttons: [{ label: '↩️ Ja, zurücknehmen', cls: 'primary', act: doUndo }, { label: 'Nein' }] });
+    return;
+  }
+  const votes = {};
+  const m = showModal({ title: '↩️ Rückgängig – alle müssen zustimmen', wide: true,
+    body: `<p class="big2"><b>${esc(p.name)}</b> möchte ${what} zurücknehmen.</p>
+      <p class="muted">Damit niemand schummelt, müssen <b>alle anderen Spieler</b> zustimmen. Bitte jeden Mitspieler selbst klicken lassen.</p>
+      <div class="votes">${others.map(q => `<div class="vote" data-pid="${q.id}"><div class="vfig">${playerSvg(lookOf(q), 80)}</div><b>${esc(q.name)}</b>
+        <div class="row nowrap"><button class="good small" data-v="1">✔ Einverstanden</button><button class="bad small" data-v="0">✘ Nein</button></div><span class="vres"></span></div>`).join('')}</div>`,
+    buttons: [{ label: 'Abbrechen' }] });
+  m.querySelectorAll('.vote button').forEach(btn => btn.addEventListener('click', ev => {
+    ev.stopPropagation();
+    const box = btn.closest('.vote'), q = pById(Number(box.dataset.pid)), yes = btn.dataset.v === '1';
+    if (!yes) { m.remove(); showModal({ title: '✘ Abgelehnt', body: `<p class="big2">${esc(q.name)} ist dagegen. Der Schritt bleibt, wie er ist.</p>` }); say('Schade!'); return; }
+    votes[q.id] = true; box.classList.add('yes'); box.querySelector('.vres').textContent = '✔ stimmt zu'; box.querySelectorAll('button').forEach(b => b.disabled = true);
+    if (others.every(o => votes[o.id])) setTimeout(() => { m.remove(); doUndo(); }, 500);
+  }));
+};
+
+// ---------- Pokale ----------
+function awardsModal(p = curP()) {
+  const got = p.awards || {};
+  const n = Object.keys(got).length;
+  showModal({ title: `🏆 Pokalvitrine von ${esc(p.name)}`, wide: true,
+    body: `<p>${n} von ${AWARDS.length} Pokalen gesammelt${p.stats.monthWins ? ` · ${p.stats.monthWins}× Monatssieger` : ''}.</p>
+      <div class="vitrine">${AWARDS.map(([id, icon, name, desc]) => `<div class="trophy ${got[id] !== undefined ? 'won' : ''}"><div class="ti">${got[id] !== undefined ? icon : '🔒'}</div><b>${name}</b><small>${desc}</small>${got[id] !== undefined ? `<em>${fmtDate(got[id])}</em>` : ''}</div>`).join('')}</div>`,
+    buttons: [{ label: 'Schließen', cls: 'primary' }] });
+}
+
+// ---------- Statistik ----------
+function statsModal(p = curP()) {
+  const s = p.stats, cargo = Object.entries(s.cargo || {}).sort((a, b) => b[1].sum - a[1].sum);
+  const routes = Object.entries(s.routes || {}).sort((a, b) => b[1].sum - a[1].sum).slice(0, 5);
+  const drivers = [...p.drivers].sort((a, b) => (b.deliveries || 0) - (a.deliveries || 0)).slice(0, 5);
+  const fleetKm = p.trucks.reduce((a, t) => a + t.km, 0), mx = cargo.length ? cargo[0][1].sum : 1;
+  const tile = (icon, label, v) => `<div class="stile"><span>${icon}</span><small>${label}</small><b>${v}</b></div>`;
+  const route = k => { const [a, b] = k.split('>'); return `${CITY[a] ? CITY[a].name : a} → ${CITY[b] ? CITY[b].name : b}`; };
+  showModal({ title: `📊 Statistik – ${esc(companyOf(p))}`, wide: true,
+    body: `<div class="stiles">${tile('📦', 'Lieferungen', num(s.deliveries))}${tile('⏰', 'davon zu spät', `${num(s.late)} (${s.deliveries ? Math.round(s.late / s.deliveries * 100) : 0} %)`)}
+        ${tile('💶', 'Einnahmen gesamt', eur(s.revenue || 0))}${tile('🛣️', 'km aller LKWs', num(Math.round(fleetKm)))}${tile('🔥', 'pünktlich in Folge', num(s.streak || 0))}${tile('🏆', 'Monatssiege', num(s.monthWins || 0))}</div>
+      ${s.best ? `<p class="sbest">🥇 Beste Fahrt: <b>${eur(s.best.amount)}</b> für ${CARGO[s.best.cargo].name} von ${CITY[s.best.from].name} nach ${CITY[s.best.to].name} (${fmtDate(s.best.day)})</p>` : ''}
+      <div class="scols"><div><h3>💰 Was bringt am meisten?</h3>${cargo.length ? cargo.map(([c, v]) => `<div class="sbar"><span>${CARGO_ICON[c] || '📦'} ${CARGO[c].name}</span><div><i style="width:${v.sum / mx * 100}%"></i></div><b>${eur(v.sum)}</b></div>`).join('') : '<p class="muted">Noch keine Lieferungen.</p>'}</div>
+        <div><h3>🛣️ Beste Strecken</h3>${routes.length ? `<ol class="slist">${routes.map(([k, v]) => `<li>${route(k)} <small>${v.n}× · ${eur(v.sum)}</small></li>`).join('')}</ol>` : '<p class="muted">Noch keine.</p>'}
+          <h3>👷 Fleißigste Fahrer</h3>${drivers.length ? `<ol class="slist">${drivers.map(d => `<li>${esc(d.name)} ${stars(d.skill)} <small>${d.deliveries || 0} Lieferungen · ${num(Math.round(d.km || 0))} km</small></li>`).join('')}</ol>` : '<p class="muted">Noch keine Fahrer.</p>'}</div></div>
+      ${p.history.length >= 2 ? `<h3>📈 Firmenwert pro Monat</h3>${historyChart(p, true)}` : ''}`,
+    buttons: [{ label: 'Schließen', cls: 'primary' }] });
+}
+
+// ---------- Telefon ----------
+function phoneModal() {
+  const p = curP(), others = activePlayers().filter(q => q !== p);
+  if (!others.length) { toast('Es gibt keine Mitspieler zum Anrufen.'); return; }
+  showModal({ title: '📞 Mitspieler anrufen', body: `<p>Ihre Nachricht steht morgen früh in der Zeitung des Mitspielers.</p>
+    <div class="p2pform"><label class="full">An wen?<select id="phWho">${others.map(q => `<option value="${q.id}">${esc(q.name)} (${esc(companyOf(q))})</option>`).join('')}</select></label>
+    <label class="full">Nachricht<input id="phTxt" maxlength="160" placeholder="z. B. Na, schon pleite? 😄"></label></div>
+    <div class="row">${['Gute Fahrt heute! 🚚', 'Ich bin dir weit voraus! 😎', 'Brauchst du Hilfe? Ruf an!', 'Treffen wir uns am Rastplatz? ☕'].map(t => `<button class="small ghost" type="button" data-ph="${esc(t)}">${esc(t)}</button>`).join('')}</div>`,
+    buttons: [{ label: '📞 Senden', cls: 'primary', act: b => {
+      const q = pById(Number(b.querySelector('#phWho').value)), t = b.querySelector('#phTxt').value.trim();
+      if (!t) { toast('Bitte eine Nachricht eingeben.'); return; }
+      msg(q, `📞 Anruf von ${p.name}: „${t.slice(0, 160)}“`, 'info'); logNow(p, `📞 Nachricht an ${q.name} geschickt.`); save(); render(); toast(`Nachricht an ${q.name} gesendet.`);
+    } }, { label: 'Abbrechen' }] });
+  document.querySelectorAll('[data-ph]').forEach(b => b.addEventListener('click', () => { document.getElementById('phTxt').value = b.dataset.ph; }));
+}
+
+// ---------- Kalender ----------
+function calendarEntries(p, days = 21) {
+  const E = [], add = (day, icon, text, cls = '') => { if (day >= G.day && day <= G.day + days) E.push({ day, icon, text, cls }); };
+  for (const t of p.trucks) {
+    if (t.status === 'unterwegs' && t.job) {
+      const rest = t.job.legs.slice(t.job.leg).reduce((s, l) => s + l.km - l.done, 0), eta = arrivalDay(rest, TTYPE[t.type], driverOf(p, t), G.day) + t.waitDays;
+      add(eta, '🏁', `${t.name} kommt in ${CITY[t.job.legs[t.job.legs.length - 1].to].name} an`);
+      if (t.job.deadline !== null) add(t.job.deadline, '⏰', `Lieferfrist für ${t.name}`, eta > t.job.deadline ? 'bad' : '');
+    }
+    if (t.status === 'werkstatt') add(G.day + t.workshop, '🔧', `${t.name} kommt aus der Werkstatt`);
+  }
+  for (const d of p.drivers) if (d.absent > 0) add(G.day + d.absent, d.training ? '🎓' : '👷', `${d.name} ist wieder da${d.training ? ' (Lehrgang fertig)' : ''}`);
+  for (const l of G.p2p || []) if (l.state === 'active') {
+    if (l.borrower === p.id) add(Math.max(l.due, G.day), '💸', `Darlehen bei ${pById(l.lender).name} fällig (${eur(p2pLeft(l))})`, 'bad');
+    if (l.lender === p.id) add(Math.max(l.due, G.day), '💶', `${pById(l.borrower).name} muss ${eur(p2pLeft(l))} zurückzahlen`);
+  }
+  for (const c of p.contracts || []) if (c.left > 0) add(c.due, '📋', `Wochenlieferung für ${c.firm} muss übernommen sein`, 'warn');
+  if (p.spouse) { const a = G.day - p.spouse.since, next = G.day + (365 - (a % 365)) % 365; if (a > 0 || next > G.day) add(next, '💍', `Hochzeitstag mit ${p.spouse.name}`, 'warn'); }
+  for (let d = G.day; d <= G.day + days; d++) {
+    const dt = dateOf(d), m = dt.getMonth(), dd = dt.getDate();
+    if (dd === 1 && d > G.day) add(d, '📊', 'Monatsabrechnung (Löhne, Versicherung, Büro)');
+    if (dt.getDay() === 1 && d > G.day) add(d, '📬', 'Neue Bewerbungen und Gebrauchte bei Ronny');
+    if (m === 11 && dd === 18) add(d, '🎄', 'Weihnachtsfeier-Frage'); if (m === 11 && dd === 24) add(d, '🎄', 'Heiligabend'); if (m === 11 && dd === 31) add(d, '🎆', 'Silvester');
+    if (sameDate(dt, easterOf(dt.getFullYear()))) add(d, '🐰', 'Ostersonntag');
+    if (d > 0 && d % 365 === 0) add(d, '🎂', 'Firmengeburtstag');
+    if (isSunday(d)) add(d, '🚫', 'Sonntag: Fahrverbot über 7,5 t');
+  }
+  if (G.day <= G.winterUntil) add(G.winterUntil, '❄️', 'Winterwetter endet');
+  if (G.boom && G.day <= G.boom.until) add(G.boom.until, '🎪', `Messe in ${CITY[G.boom.city].name} endet`);
+  for (const b of G.blocked || []) add(b.until, b.why === 'flut' ? '🌊' : '✊', `${b.why === 'flut' ? 'Hochwasser' : 'Streik'} in ${CITY[b.city].name} endet`);
+  return E.sort((a, b) => a.day - b.day);
+}
+function calendarModal() {
+  const p = curP(), E = calendarEntries(p), byDay = {};
+  for (const e of E) (byDay[e.day] = byDay[e.day] || []).push(e);
+  const days = Object.keys(byDay).map(Number).sort((a, b) => a - b);
+  showModal({ title: '📅 Kalender – die nächsten 3 Wochen', wide: true,
+    body: days.length ? `<div class="kal">${days.map(d => `<div class="kday ${d === G.day ? 'today' : ''}"><div class="kdate"><b>${d === G.day ? 'Heute' : d === G.day + 1 ? 'Morgen' : fmtDate(d)}</b><small>${fmtDate(d, true).split(',')[0]}</small></div>
+      <ul>${byDay[d].map(e => `<li class="${e.cls}"><span>${e.icon}</span>${esc(e.text)}</li>`).join('')}</ul></div>`).join('')}</div>` : '<p>Keine Termine.</p>',
+    buttons: [{ label: 'Schließen', cls: 'primary' }] });
+}
+
+// ---------- Firmen-Ausbau (Fuhrpark) ----------
+function expansionCard(p) {
+  const br = p.branches || [], free = CITIES.filter(c => c.id !== p.hq && !br.some(b => b.city === c.id)).sort((a, b) => a.name.localeCompare(b.name));
+  return `<div class="card ausbau"><h2>🏗️ Firma ausbauen</h2><div class="ab-grid">
+    <div class="ab-item"><div class="ab-ic">⛽</div><h3>Eigene Tankstelle</h3>
+      <p>Am Firmensitz ${CITY[p.hq].name} tanken Ihre LKWs ${Math.round((1 - STATION_DISCOUNT) * 100)} % billiger.</p>
+      ${p.station ? `<p class="good-t"><b>✔ Gebaut</b> am ${fmtDate(p.station.since)} · ${eur(STATION_MONTHLY)} im Monat</p>`
+        : `<p>Kosten: <b>${eur(STATION_COST)}</b> + ${eur(STATION_MONTHLY)} im Monat</p><button class="primary" data-act="buyStation" ${p.cash < STATION_COST ? 'disabled' : ''}>⛽ Tankstelle bauen</button>`}</div>
+    <div class="ab-item"><div class="ab-ic">🏢</div><h3>Niederlassung</h3>
+      <p>Ein Büro in einer anderen Stadt: Jeden Montag bekommen Sie dort 2 gut bezahlte Aufträge nur für Sie.</p>
+      ${br.length ? `<p><b>Ihre Niederlassungen:</b> ${br.map(b => CITY[b.city].name).join(', ')}</p>` : ''}
+      <p>Kosten: <b>${eur(BRANCH_COST)}</b> + ${eur(BRANCH_MONTHLY)} im Monat</p>
+      <div class="row nowrap"><select id="brCity">${free.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}</select>
+        <button class="primary" data-act="buyBranch" ${p.cash < BRANCH_COST ? 'disabled' : ''}>🏢 Eröffnen</button></div></div>
+  </div></div>`;
+}
+
+// ---------- Gebrauchte bei Ronny ----------
+function usedSection(p) {
+  const list = G.used || [];
+  return `<div class="card used"><h2>🚛 Gebrauchte von Ronny <small class="muted">– jeden Montag neue</small></h2>
+    <p class="small muted">Günstig! Aber Ronny sagt nicht alles: Manche Gebrauchte haben einen versteckten Mangel …</p>
+    ${list.length ? `<div class="ugrid">${list.map(u => { const T = TTYPE[u.type];
+      return `<div class="ucard">${truckThumb(u.type, 'small', false, dealerLook(p, u.type))}<div><h3>${T.name}</h3>
+        <small>${num(u.km)} km · Zustand ${u.cond} % · Reifen ${u.tires} %</small>
+        <div class="uprice"><s>${eur(T.price)}</s> <b>${eur(u.price)}</b></div>
+        <small class="ronnysays">Ronny: „${esc(dayPick(['Top gepflegt, nur sonntags gefahren!', 'Rentner-Fahrzeug, kaum bewegt!', 'Der läuft und läuft und läuft!', 'Kleine Macken, großes Herz!', 'Der hat schon die halbe Welt gesehen – und will mehr!'], u.id, 'u'))}“</small>
+        <button class="primary" data-act="buyUsed" data-arg="${u.id}" ${p.cash < u.price ? 'disabled' : ''}>Kaufen</button></div></div>`; }).join('')}</div>` : '<p>Gerade keine Gebrauchten da. Am Montag kommen neue.</p>'}</div>`;
+}
+
+Object.assign(ACTIONS, {
+  awards() { awardsModal(); }, stats() { statsModal(); }, phone() { phoneModal(); }, calendar() { calendarModal(); },
+  buyStation() {
+    const p = curP();
+    showModal({ title: '⛽ Tankstelle bauen?', body: `<p class="big2">Für ${eur(STATION_COST)} bauen Sie in ${CITY[p.hq].name} eine eigene Tankstelle. Dort tanken Sie ab sofort billiger.</p>`,
+      buttons: [{ label: 'Ja, bauen', cls: 'primary', act: () => { if (buyStation(p)) { save(); render(); toast('⛽ Tankstelle gebaut!'); say('Endlich eigener Sprit!'); } } }, { label: 'Abbrechen' }] });
+  },
+  buyBranch() {
+    const p = curP(), city = document.getElementById('brCity').value;
+    showModal({ title: '🏢 Niederlassung eröffnen?', body: `<p class="big2">Für ${eur(BRANCH_COST)} eröffnen Sie ein Büro in <b>${CITY[city].name}</b>. Laufende Kosten: ${eur(BRANCH_MONTHLY)} im Monat.</p>`,
+      buttons: [{ label: 'Ja, eröffnen', cls: 'primary', act: () => { if (buyBranch(p, city)) { const o = makeOrder(city, { bonus: 1.2, owner: p.id }); o.branch = true; o.offerUntil = G.day + 6; G.orders.push(o); save(); render(); toast(`🏢 Niederlassung in ${CITY[city].name} eröffnet!`); } } }, { label: 'Abbrechen' }] });
+  },
+  train(arg) {
+    const p = curP(), d = p.drivers.find(x => x.id === Number(arg)); if (!d) return;
+    showModal({ title: '🎓 Lehrgang', body: `<p class="big2">${esc(d.name)} besucht ${TRAIN_DAYS} Tage einen Fahrer-Lehrgang und bekommt danach einen Stern mehr (${stars(d.skill)} → ${stars(d.skill + 1)}).</p><p>Kosten: <b>${eur(trainCost(d))}</b>. Während des Lehrgangs kann ${pron(d).er} nicht fahren.</p><p class="small muted">Tipp: Gute Fahrer wollen irgendwann auch mehr Lohn.</p>`,
+      buttons: [{ label: '🎓 Anmelden', cls: 'primary', act: () => { if (startTraining(p, d)) { save(); render(); toast(`${d.name} ist auf Lehrgang.`); } else toast('Das geht gerade nicht.'); } }, { label: 'Abbrechen' }] });
+  },
+  buyUsed(arg) {
+    const p = curP(), u = (G.used || []).find(x => x.id === Number(arg)); if (!u) return;
+    showModal({ title: `🚛 Gebrauchten ${TTYPE[u.type].name} kaufen?`, body: `<p class="big2">${num(u.km)} km, Zustand ${u.cond} % – für <b>${eur(u.price)}</b>.</p><p class="small muted">Gekauft wie gesehen. Keine Garantie. Ronny zwinkert.</p>`,
+      buttons: [{ label: 'Ja, kaufen', cls: 'primary', act: () => { const t = buyUsed(p, u); if (!t) { toast('Dafür reicht das Geld nicht.'); return; } save(); render(); say('Ein Schnäppchen!');
+        setTimeout(() => choosePaint(p, t, true, () => { if (!driverOf(p, t)) setTimeout(() => showModal({ title: 'Glückwunsch!', body: `<p>${esc(t.name)} braucht noch einen Fahrer.</p>`, buttons: [{ label: 'Zu den Fahrern', cls: 'primary', act: () => ACTIONS.tab('fahrer') }, { label: 'Später' }] }), 400); }), 600); } },
+        { label: 'Abbrechen' }] });
+  },
+});
