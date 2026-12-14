@@ -2,3 +2,4 @@
 Thumbs.db
 .DS_Store
 UPDATE-HOCHLADEN.bat
+__pycache__/
