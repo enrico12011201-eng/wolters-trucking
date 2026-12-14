@@ -258,7 +258,33 @@ function makeOrder(from, opts = {}) {
     offerUntil: G.day + rint(2, 5), firm: pick(CARGO[cargo].firms), owner: opts.owner ?? null, special: !!opts.bonus,
   };
 }
-function refreshOrders() {
+// Zeitaufträge (selten): knappe feste Frist, gut bezahlt – zu spät: kein Geld + Strafe (die Hälfte des Lohns)
+const TIMED_PAY = 1.7, TIMED_KMDAY = 620, TIMED_FINE = 0.5;
+function makeTimed(from, opts = {}) {
+  const o = makeOrder(from, opts), types = fittingTypes(o.cargo, o.weight);
+  const heavy = types.length ? types.every(T => T.heavy) : true;
+  Object.assign(o, { timed: true, pay: round10(o.pay * TIMED_PAY), offerUntil: G.day,
+    due: arrivalDay(o.km, { heavy }, null, G.day, TIMED_KMDAY) });
+  return o;
+}
+function addTimedOrders() {
+  for (const p of activePlayers()) for (const t of p.trucks) {
+    const j = t.job;
+    if (j && j.order && j.order.timed && !j.warned && G.day > j.deadline) {
+      j.warned = true;
+      msg(p, `⏰ ${t.name} schafft den Zeitauftrag nach ${CITY[j.order.to].name} nicht mehr rechtzeitig. Bei der Ablieferung wird eine Strafe von ${eur(round10(j.order.pay * TIMED_FINE))} fällig.`, 'bad');
+    }
+  }
+  for (const p of activePlayers()) {
+    if (!chance(0.045)) continue;
+    const free = p.trucks.filter(t => truckReady(p, t) && !isBlocked(t.city));
+    if (!free.length) continue;
+    const t = pick(free), T = truckSpec(t);
+    G.orders.push(makeTimed(t.city, { cargo: pick(T.cargo), maxCap: T.cap }));
+  }
+  if (chance(0.3)) { const c = pick(CITIES.filter(c => !isBlocked(c.id))); if (c) G.orders.push(makeTimed(c.id)); }
+}
+function refreshOrders(daily) {
   G.orders = G.orders.filter(o => o.offerUntil >= G.day);
   for (const c of CITIES) {
     if (isBlocked(c.id)) continue;
@@ -274,6 +300,7 @@ function refreshOrders() {
     let fit = G.orders.filter(o => o.from === t.city && o.owner === null && truckCanTake(t, o)).length;
     while (fit < need) { G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap })); fit++; }
   }
+  if (daily) addTimedOrders();
 }
 // Ankunftstag berechnen (Fahrtage ab startDay, Sonntagsfahrverbot beachten)
 function arrivalDay(km, T, d, startDay, speed) {
@@ -306,7 +333,7 @@ function tripPlan(p, t, o) {
   const maut = total * T.maut * G.mautFactor;
   const wage = driversOf(p, t).reduce((s, x) => s + x.wage, 0) / 30 * days;
   const income = payFor(p, o);
-  return { empty, loaded, total, arrive, days, fuelL, fuelCost, maut, wage, deadline: arrive + o.slack, income,
+  return { empty, loaded, total, arrive, days, fuelL, fuelCost, maut, wage, deadline: o.timed ? o.due : arrive + o.slack, income,
     profit: income - fuelCost - maut - wage };
 }
 function acceptOrder(p, t, o, refuel) {
@@ -413,7 +440,7 @@ function processDay() {
     G.driverPool = G.driverPool.filter(() => chance(0.6));
     while (G.driverPool.length < 6) G.driverPool.push(!G.driverPool.some(d => d.disguise) && chance(DISGUISE_CHANCE) ? makeDisguised() : makeDriver());
   }
-  refreshOrders();
+  refreshOrders(true);
   p2pDay();
 
   // Ziel erreicht?
@@ -472,13 +499,22 @@ function finishJob(p, t) {
   else {
     const late = G.day - job.deadline;
     let amount = o.pay, text = `${t.name} hat ${CARGO[o.cargo].name} in ${CITY[o.to].name} abgeliefert`, type = 'good';
-    if (late > 0) {
+    if (o.timed && late > 0) {
+      // Zeitauftrag verpasst: kein Geld, dafür Vertragsstrafe
+      const fine = round10(o.pay * TIMED_FINE);
+      pay(p, 'fines', fine); p.rep = clamp(p.rep - 5, 0, 100); p.stats.late++;
+      p.stats.timedMissed = (p.stats.timedMissed || 0) + 1;
+      trackDelivery(p, o, 0, late);
+      msg(p, `⏱️ Zeitauftrag verpasst! ${t.name} kam ${late} Tag${late > 1 ? 'e' : ''} zu spät nach ${CITY[o.to].name}. ${o.firm} zahlt nichts und verlangt eine Strafe von ${eur(fine)} (die Hälfte des Lohns).`, 'bad');
+    } else if (late > 0) {
       amount = round10(o.pay * Math.max(0.5, 1 - 0.1 * late));
       text += ` – leider ${late} Tag${late > 1 ? 'e' : ''} zu spät. Abzug: ${eur(o.pay - amount)}`;
       p.rep = clamp(p.rep - 3 * late, 0, 100); p.stats.late++; type = 'warn';
     } else { p.rep = clamp(p.rep + 0.5 + Math.max(0, 0.25 * starDiff(d)), 0, 100); }
     // Ereignisse bei der Ablieferung
-    if (chance(0.015)) {
+    const missed = o.timed && late > 0;
+    if (missed) { /* Zeitauftrag verpasst – schon abgerechnet */ }
+    else if (chance(0.015)) {
       const part = rnd(0, 0.5);
       text += `. Schlechte Nachricht: ${o.firm} ist pleite und zahlt nur ${Math.round(part * 100)} %!`;
       amount = round10(amount * part); type = 'bad';
@@ -494,11 +530,14 @@ function finishJob(p, t) {
       const praise = round10(o.pay * praiseShare(d));
       amount += praise; text += `. ${o.firm} lobt ${d.name} (${d.skill} Sterne): ${eur(praise)} Bonus`;
     }
+    if (o.timed && late <= 0) { p.stats.timedDone = (p.stats.timedDone || 0) + 1; text = '⏱️ Zeitauftrag pünktlich geschafft! ' + text; }
+    if (!(o.timed && late > 0)) {
     earn(p, amount);
     p.stats.deliveries++;
     trackDelivery(p, o, amount, late);
     if (o.contract) msg(p, `📋 Wochenlieferung für ${o.firm} erledigt.`, 'good');
     msg(p, `${text}. Einnahme: ${eur(amount)}.`, type);
+    }
   }
   for (const x of driversOf(p, t)) if (x.leaving) {
     p.drivers = p.drivers.filter(y => y !== x);

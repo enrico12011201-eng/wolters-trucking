@@ -929,3 +929,7 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 .trchoice > div { border: 2px solid #d5dbe3; border-radius: 12px; padding: .6rem .8rem; background: #fff; }
 .trchoice h3 { margin: 0 0 .3rem; }
 @media (max-width: 600px) { .trchoice { grid-template-columns: 1fr; } }
+/* Zeitaufträge */
+.ostamp.timed { color: #fff; background: #d9480f; border-color: #d9480f; text-transform: none; }
+.oitem.timed { box-shadow: inset 6px 0 0 #d9480f; background: #fff4ec; }
+.otimed { background: #fff4ec; border: 2px solid #d9480f; border-radius: 10px; padding: .6rem .8rem; }

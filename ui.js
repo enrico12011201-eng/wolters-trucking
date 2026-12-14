@@ -314,17 +314,17 @@ const VIEWS = {
     // Zuerst Sonderaufträge, dann Aufträge, die ein freier LKW übernehmen kann
     // vor Ort annehmbar > per Leerfahrt erreichbar > Rest
     const rank = o => ready.some(t => truckCanTake(t, o) && t.city === o.from) ? 2 : ready.some(t => truckCanTake(t, o)) ? 1 : 0;
-    list.sort((a, b) => (b.special - a.special) || (rank(b) - rank(a)) || sorters[UI.orderSort](a, b));
+    list.sort((a, b) => (!!b.timed - !!a.timed) || (b.special - a.special) || (rank(b) - rank(a)) || sorters[UI.orderSort](a, b));
     const total = list.length; list = list.slice(0, 60);
     const rows = list.map((o, i) => {
       const able = ready.filter(t => truckCanTake(t, o)), fits = able.filter(t => t.city === o.from);
       const types = fittingTypes(o.cargo, o.weight).map(T => T.name).join(', ');
       const pay = payFor(p, o), last = o.offerUntil <= G.day;
-      return `<li class="oitem ${o.special ? 'special' : ''} ${fits.length ? 'fits' : 'nofit'}">
+      return `<li class="oitem ${o.special ? 'special' : ''} ${o.timed ? 'timed' : ''} ${fits.length ? 'fits' : 'nofit'}">
         <div class="onum">${i + 1}.</div>
         <div class="oicon" title="${CARGO[o.cargo].name}">${CARGO_ICON[o.cargo] || '📦'}</div>
         <div class="oroute"><b>${CITY[o.from].name} <span class="arrow">→</span> ${CITY[o.to].name}</b><small>${esc(o.firm)}</small>
-          ${o.special ? '<span class="ostamp">Sonderauftrag</span>' : ''}${o.contract ? '<span class="ostamp contract">📋 Rahmenvertrag</span>' : ''}${o.branch ? '<span class="ostamp branch">🏢 Niederlassung</span>' : ''}</div>
+          ${o.timed ? `<span class="ostamp timed">⏱️ Zeitauftrag · bis ${fmtDate(o.due)}</span>` : ''}${o.special ? '<span class="ostamp">Sonderauftrag</span>' : ''}${o.contract ? '<span class="ostamp contract">📋 Rahmenvertrag</span>' : ''}${o.branch ? '<span class="ostamp branch">🏢 Niederlassung</span>' : ''}</div>
         <div class="ocargo">${CARGO[o.cargo].name}<small>${num(o.weight)} t · ${num(o.km)} km</small></div>
         <div class="opay"><b>${eur(pay)}</b><small>${num(pay / o.km)} € pro km</small></div>
         <div class="oact"><small class="${last ? 'bad-t' : 'muted'}">${last ? '⏰ nur noch heute' : `gilt bis ${fmtDate(o.offerUntil)}`}</small>
@@ -513,7 +513,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
     status = `<span class="tag go">unterwegs</span> ${leg.loaded ? 'beladen' : 'leer'} nach <b>${CITY[leg.to].name}</b>
       ${job.order ? `<br><small>${CARGO[job.order.cargo].name} (${num(job.order.weight)} t) nach ${CITY[target].name} · ${eur(job.order.pay)}</small>` : ''}
       ${roadBar(t, 1 - rest / totalKm, job.legs[0].from, target)}
-      <small>Noch ${num(Math.round(rest))} km · Ankunft ca. <b>${fmtDate(eta)}</b>${job.deadline !== null ? ` · Lieferfrist ${fmtDate(job.deadline)}${eta > job.deadline ? ' <span class="bad-t">⚠ wird knapp</span>' : ''}` : ''}</small>
+      <small>Noch ${num(Math.round(rest))} km · Ankunft ca. <b>${fmtDate(eta)}</b>${job.deadline !== null ? ` · ${job.order && job.order.timed ? '⏱️ Zeitauftrag bis' : 'Lieferfrist'} ${fmtDate(job.deadline)}${eta > job.deadline ? ' <span class="bad-t">⚠ wird knapp</span>' : ''}` : ''}</small>
       ${t.hold === G.day ? '<br><small class="warn-t">⏸ Macht heute Pause</small>' : t.waitDays ? `<br><small class="warn-t">Steht noch ${t.waitDays} Tag(e)</small>` : ''}`;
     actions = `<div class="row actions"><button class="small ${t.hold === G.day ? 'primary' : ''}" data-act="holdTruck" data-arg="${t.id}" ${t.waitDays && t.hold !== G.day ? 'disabled' : ''}>${t.hold === G.day ? '▶ Doch heute weiterfahren' : '⏸ Heute Pause machen'}</button>
       <span class="muted small">z. B. um ein Unwetter aus dem Wetterbericht abzuwarten</span></div>`;
@@ -929,7 +929,7 @@ function orderDialog(p, o) {
   const hereRows = here.map(({ t, plan }) => `<tr>
     <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}${t.trailer ? ' + Anhänger' : ''}${teamOn(p, t) ? ' · 👥 zu zweit' : ''}</small></td>
     <td>${tankCell(t, plan.fuelL)}</td>
-    <td>${fmtDate(plan.arrive)}<br><small class="muted">${plan.days} Tag(e)</small></td>
+    <td>${fmtDate(plan.arrive)}<br><small class="muted">${plan.days} Tag(e)</small>${o.timed ? (plan.arrive > o.due ? '<br><small class="bad-t">⚠ zu spät – Strafe!</small>' : '<br><small class="good-t">✔ pünktlich</small>') : ''}</td>
     <td class="r">${eur(plan.fuelCost + plan.maut)}<br><small class="muted">Diesel + Maut</small></td>
     <td class="r"><b class="${plan.profit < 0 ? 'bad-t' : 'good-t'}">${eur(plan.profit)}</b></td>
     <td class="obtns">${fuelBtn(t)}<button class="good" data-pick="${t.id}">Losfahren</button></td></tr>`).join('');
@@ -943,7 +943,8 @@ function orderDialog(p, o) {
   }).join('');
   const m = showModal({ title: `📦 Auftrag: ${from} → ${CITY[o.to].name}`, wide: true,
     body: `<p><b>${CARGO[o.cargo].name}</b>, ${num(o.weight)} t, ${num(o.km)} km · Auftraggeber: ${esc(o.firm)} · Bezahlung: <b>${eur(payFor(p, o))}</b></p>
-      <p class="muted small">Die Ware wird in <b>${from}</b> abgeholt. Lieferfrist: geplante Ankunft + ${o.slack} Tag(e) Puffer. Angebot gilt bis ${fmtDate(o.offerUntil)}.</p>
+      ${o.timed ? `<p class="otimed">⏱️ <b>Zeitauftrag!</b> Die Ware muss spätestens am <b>${fmtDate(o.due)}</b> in ${CITY[o.to].name} sein. Dafür gibt es besonders viel Geld. Kommt sie zu spät, zahlt ${esc(o.firm)} nichts – und Sie müssen eine Strafe von <b>${eur(round10(o.pay * TIMED_FINE))}</b> zahlen. Das Angebot gilt nur heute.</p>`
+        : `<p class="muted small">Die Ware wird in <b>${from}</b> abgeholt. Lieferfrist: geplante Ankunft + ${o.slack} Tag(e) Puffer. Angebot gilt bis ${fmtDate(o.offerUntil)}.</p>`}
       ${here.length ? `<h3>🚚 Ihre LKWs in ${from}</h3><table><thead><tr><th>LKW</th><th>Tank</th><th>Ankunft</th><th class="r">Kosten</th><th class="r">Gewinn ca.*</th><th></th></tr></thead><tbody>${hereRows}</tbody></table>
         <p class="muted small">* nach Diesel, Maut und anteiligem Fahrerlohn. Getankt wird nur, wenn Sie auf „¼ Tank“, „½ Tank“ oder „Voll“ klicken!</p>`
       : `<p class="ohint">📍 In <b>${from}</b> steht gerade kein passender freier LKW. Schicken Sie erst einen LKW leer dorthin – dann können Sie den Auftrag annehmen, wenn er noch da ist.</p>`}
@@ -991,6 +992,7 @@ function showHelp() {
       <li><b>Anhänger:</b> Kleintransporter, 7,5-Tonner und 18-Tonner können im Fuhrpark einen Anhänger mieten oder kaufen. Dann passen größere Ladungen drauf – das bringt mehr Geld. Dafür wird der LKW etwas langsamer und braucht mehr Diesel.</li>
       <li><b>Firmensitz & Miete:</b> Die Büromiete ist in jeder Stadt anders. Im Fuhrpark unter „Firma ausbauen“ können Sie umziehen. Manchmal bietet eine Stadt auch von selbst einen günstigen Umzug an.</li>
       <li><b>Werbung auf LKWs:</b> Haben Sie einen guten Ruf, fragen Firmen, ob sie auf Ihren LKWs Werbung machen dürfen. Das bringt jeden Monat Geld – je besser der Ruf, desto mehr.</li>
+      <li><b>⏱️ Zeitaufträge:</b> Selten gibt es Aufträge mit fester, knapper Frist. Sie zahlen viel mehr als normale Aufträge und gelten nur am selben Tag. Kommt die Ware zu spät, zahlt die Firma nichts – und Sie müssen die Hälfte des Lohns als Strafe zahlen.</li>
       <li><b>Bank:</b> Kredite helfen beim Kauf neuer LKWs. Die Versicherung schützt vor teuren Unfällen und Diebstahl.</li>
       <li><b>Kosten:</b> Diesel und Maut zahlen Sie beim Fahren. Löhne, Versicherung, Steuern und Büro werden am Monatsanfang abgebucht.</li>
       <li><b>Sonntags</b> dürfen LKWs über 7,5 t nicht fahren. Im Winter kann Schnee alles verlangsamen.</li>
