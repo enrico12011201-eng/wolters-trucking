@@ -149,7 +149,7 @@ const swatches = (cur, attr) => `<div class="swatches">${PAINTS.map(([n, c]) => 
 const companyOf = p => p.company || `Spedition ${p.name}`;
 const logoColorOf = p => p.logoColor || p.color;
 // Aussehen eines LKWs: Lack + Firmenlogo
-const truckLook = (p, t) => ({ paint: (t && t.paint) || p.paint || (ART[t ? t.type : ''] || {}).paint || '#e8772e', logo: logoOf(p), lc: logoColorOf(p), deco: (t && t.deco) || null });
+const truckLook = (p, t) => ({ paint: (t && t.paint) || p.paint || (ART[t ? t.type : ''] || {}).paint || '#e8772e', logo: logoOf(p), lc: logoColorOf(p), deco: (t && t.deco) || null, trailer: !!(t && t.trailer) });
 const dealerLook = (p, tid) => ({ paint: p.paint || (ART[tid] || {}).paint || '#e8772e', logo: logoOf(p), lc: logoColorOf(p) });
 // Für Filmszenen (im Nachrichten-Objekt gespeichert)
 const tAnim = (p, t) => ({ pc: truckLook(p, t).paint, lg: logoOf(p), lc: logoColorOf(p), dc: t && t.deco && typeof decoCode === 'function' ? decoCode(t.deco) : '' });

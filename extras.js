@@ -119,7 +119,7 @@ function calendarEntries(p, days = 21) {
   const E = [], add = (day, icon, text, cls = '') => { if (day >= G.day && day <= G.day + days) E.push({ day, icon, text, cls }); };
   for (const t of p.trucks) {
     if (t.status === 'unterwegs' && t.job) {
-      const rest = t.job.legs.slice(t.job.leg).reduce((s, l) => s + l.km - l.done, 0), eta = arrivalDay(rest, TTYPE[t.type], driverOf(p, t), G.day) + t.waitDays;
+      const rest = t.job.legs.slice(t.job.leg).reduce((s, l) => s + l.km - l.done, 0), eta = arrivalDay(rest, truckSpec(t), driverOf(p, t), G.day, truckSpeed(p, t)) + t.waitDays;
       add(eta, '🏁', `${t.name} kommt in ${CITY[t.job.legs[t.job.legs.length - 1].to].name} an`);
       if (t.job.deadline !== null) add(t.job.deadline, '⏰', `Lieferfrist für ${t.name}`, eta > t.job.deadline ? 'bad' : '');
     }
@@ -159,9 +159,15 @@ function calendarModal() {
 // ---------- Firmen-Ausbau (Fuhrpark) ----------
 function expansionCard(p) {
   const br = p.branches || [], free = CITIES.filter(c => c.id !== p.hq && !br.some(b => b.city === c.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const cities = CITIES.filter(c => c.id !== p.hq).sort((a, b) => a.name.localeCompare(b.name));
   return `<div class="card ausbau"><h2>🏗️ Firma ausbauen</h2><div class="ab-grid">
+    <div class="ab-item"><div class="ab-ic">🏢</div><h3>Firmensitz</h3>
+      <p>Ihr Firmensitz ist in <b>${CITY[p.hq].name}</b>. Miete: <b>${eur(rentOf(p))}</b> im Monat${p.rentDeal && p.rentDeal.city === p.hq ? ' (Sonderpreis)' : ''}.</p>
+      <p class="small">Neue LKWs vom Händler stehen am Firmensitz. Die Miete ist in jeder Stadt anders. Umzug: <b>${eur(MOVE_COST)}</b>.</p>
+      <div class="row nowrap"><select id="hqCity">${cities.map(c => `<option value="${c.id}">${c.name} – ${eur(rentAt(c.id))} Miete</option>`).join('')}</select>
+        <button class="primary" data-act="moveHq" ${p.cash < MOVE_COST ? 'disabled' : ''}>🚚 Umziehen</button></div></div>
     <div class="ab-item"><div class="ab-ic">⛽</div><h3>Eigene Tankstelle</h3>
-      <p>Am Firmensitz ${CITY[p.hq].name} tanken Ihre LKWs ${Math.round((1 - STATION_DISCOUNT) * 100)} % billiger.</p>
+      <p>An Ihrer Tankstelle in ${CITY[stationCity(p) || p.hq].name} tanken Ihre LKWs ${Math.round((1 - STATION_DISCOUNT) * 100)} % billiger.</p>
       ${p.station ? `<p class="good-t"><b>✔ Gebaut</b> am ${fmtDate(p.station.since)} · ${eur(STATION_MONTHLY)} im Monat</p>`
         : `<p>Kosten: <b>${eur(STATION_COST)}</b> + ${eur(STATION_MONTHLY)} im Monat</p><button class="primary" data-act="buyStation" ${p.cash < STATION_COST ? 'disabled' : ''}>⛽ Tankstelle bauen</button>`}</div>
     <div class="ab-item"><div class="ab-ic">🏢</div><h3>Niederlassung</h3>
@@ -187,6 +193,35 @@ function usedSection(p) {
 }
 
 Object.assign(ACTIONS, {
+  moveHq() {
+    const p = curP(), city = document.getElementById('hqCity').value; if (!city) return;
+    const diff = rentAt(city) - rentOf(p);
+    showModal({ title: `🏢 Nach ${CITY[city].name} umziehen?`, body: `<p class="big2">Der Umzug kostet <b>${eur(MOVE_COST)}</b>. Die Miete in ${CITY[city].name}: <b>${eur(rentAt(city))}</b> im Monat (${diff > 0 ? `<span class="bad-t">${eur(diff)} teurer</span>` : diff < 0 ? `<span class="good-t">${eur(-diff)} billiger</span>` : 'gleich viel'} als jetzt).</p>
+      <p>Ihre LKWs bleiben, wo sie gerade sind. Neue LKWs stehen ab dann in ${CITY[city].name}.${p.station ? ` Ihre Tankstelle bleibt in ${CITY[stationCity(p)].name}.` : ''}</p>`,
+      buttons: [{ label: '🚚 Ja, umziehen', cls: 'primary', act: () => { if (moveHq(p, city)) { save(); render(); toast(`🏢 Ihr Firmensitz ist jetzt in ${CITY[city].name}!`); say('Neues Büro, neues Glück!'); } else toast('Dafür reicht das Geld nicht.'); } }, { label: 'Abbrechen' }] });
+  },
+  trailer(arg) {
+    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (!t) return;
+    const A = trailerFor(t.type), T = TTYPE[t.type]; if (!A) return;
+    const pic = `<div class="trpic">${truckThumb(t.type, 'big', false, { ...truckLook(p, t), trailer: true })}</div>`;
+    if (t.trailer) {
+      const v = trailerValue(t);
+      showModal({ title: `🚛 ${A.name} abgeben?`, body: `${pic}<p class="big2">${t.trailer.owned ? `Sie verkaufen den Anhänger für <b>${eur(v)}</b>.` : `Sie geben den gemieteten Anhänger zurück. Dann fällt die Miete von ${eur(A.rentDay)} am Tag weg.`}</p><p>Danach kann ${esc(t.name)} wieder ${num(T.cap)} t laden.</p>`,
+        buttons: [{ label: t.trailer.owned ? `Verkaufen (${eur(v)})` : 'Zurückgeben', cls: 'primary', act: () => { removeTrailer(p, t); save(); render(); toast('🚛 Anhänger abgegeben.'); } }, { label: 'Behalten' }] });
+      return;
+    }
+    const S2 = truckSpec({ ...t, trailer: { owned: false } });
+    showModal({ title: `🚛 Anhänger für ${esc(t.name)}`, wide: true, body: `${pic}
+      <p class="big2"><b>${A.name}</b>: Nutzlast <b>${num(T.cap)} t → ${num(S2.cap)} t</b>. Dann passen größere Ladungen drauf – größere Aufträge zahlen mehr.</p>
+      <ul><li>🐢 Etwas langsamer: ${num(T.kmDay)} → ${num(S2.kmDay)} km am Tag</li><li>⛽ Mehr Diesel: ${num(T.cons)} → ${num(S2.cons)} l/100 km</li>
+        ${S2.maut > T.maut ? `<li>🛣️ Mehr Maut: ${T.maut.toFixed(2).replace('.', ',')} → ${S2.maut.toFixed(2).replace('.', ',')} € pro km</li>` : ''}
+        ${S2.heavy && !T.heavy ? '<li>🚫 Mit Anhänger über 7,5 t: Sonntags darf er nicht fahren</li>' : ''}</ul>
+      <div class="trchoice"><div><h3>Mieten</h3><p><b>${eur(A.rentDay)}</b> am Tag</p><p class="small muted">Jederzeit zurückgeben, wenn der LKW steht.</p></div>
+        <div><h3>Kaufen</h3><p><b>${eur(A.price)}</b> einmalig</p><p class="small muted">+ ${eur(A.fix)} Steuer & Versicherung im Monat. Später wieder verkaufen.</p></div></div>`,
+      buttons: [{ label: `Mieten (${eur(A.rentDay)}/Tag)`, cls: 'primary', act: () => { if (addTrailer(p, t, false)) { save(); render(); toast(`🚛 Anhänger gemietet – ${t.name} kann jetzt ${num(truckSpec(t).cap)} t laden!`); } else toast('Das geht gerade nicht.'); } },
+        { label: `Kaufen (${eur(A.price)})`, cls: 'good', disabled: p.cash < A.price, act: () => { if (addTrailer(p, t, true)) { save(); render(); toast(`🚛 Anhänger gekauft – ${t.name} kann jetzt ${num(truckSpec(t).cap)} t laden!`); } else toast('Dafür reicht das Geld nicht.'); } },
+        { label: 'Abbrechen' }] });
+  },
   awards() { awardsModal(); }, stats() { statsModal(); }, phone() { phoneModal(); }, calendar() { calendarModal(); },
   buyStation() {
     const p = curP();

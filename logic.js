@@ -69,13 +69,27 @@ function logNow(p, text, type = 'info') {
   p.log.unshift({ day: G.day, text, type });
   if (p.log.length > LOG_MAX) p.log.length = LOG_MAX;
 }
+// Einnahmen und Käufe/Verkäufe zählen nicht als Kosten
+const INCOME_KEYS = ['revenue', 'ads', 'sales', 'trucks'];
 function newMonthStats() {
-  return { revenue: 0, fuel: 0, maut: 0, wages: 0, repairs: 0, fines: 0, insurance: 0, fixed: 0, office: 0, interest: 0, other: 0, family: 0, trucks: 0, sales: 0 };
+  return { revenue: 0, fuel: 0, maut: 0, wages: 0, repairs: 0, fines: 0, insurance: 0, fixed: 0, office: 0, interest: 0, other: 0, family: 0, trailer: 0, trucks: 0, sales: 0, ads: 0 };
 }
 function pay(p, cat, amount) { p.cash -= amount; p.month[cat] = (p.month[cat] || 0) + amount; }
 function earn(p, amount, cat = 'revenue') { p.cash += amount; p.month[cat] = (p.month[cat] || 0) + amount; }
 
-const driverOf = (p, t) => p.drivers.find(d => d.truckId === t.id) || null;
+// Bis zu zwei Fahrer pro LKW. driverOf = wer gerade fährt (der Bessere von denen, die da sind)
+const driversOf = (p, t) => p.drivers.filter(d => d.truckId === t.id);
+function driverOf(p, t) {
+  const L = driversOf(p, t); if (L.length < 2) return L[0] || null;
+  const here = L.filter(d => d.absent === 0 && !d.leaving);
+  return (here.length ? here : L).slice().sort((a, b) => b.skill - a.skill)[0];
+}
+const coDriverOf = (p, t) => { const d = driverOf(p, t); return driversOf(p, t).find(x => x !== d) || null; };
+// Zu zweit muss keiner Pause machen: der LKW kommt viel weiter am Tag
+const TEAM_FACTOR = 1.6;
+const teamOn = (p, t) => driversOf(p, t).filter(d => d.absent === 0 && !d.leaving).length >= 2;
+const bossOf = p => p.drivers.find(d => d.boss) || null;
+const staff = p => p.drivers.filter(d => !d.boss);
 const truckOf = (p, d) => p.trucks.find(t => t.id === d.truckId) || null;
 const driverAnim = d => ({ id: d.id, name: d.name, g: d.g, age: d.age, mood: d.mood });
 const pron = d => d.g === 'w' ? { er: 'sie', Er: 'Sie', ihn: 'sie', sein: 'ihr', ihm: 'ihr' } : { er: 'er', Er: 'Er', ihn: 'ihn', sein: 'sein', ihm: 'ihm' };
@@ -96,13 +110,81 @@ function starPerks(skill) {
 }
 const marketWage = skill => 2500 + skill * 180;
 
+// Anhänger: mehr Nutzlast (größere Aufträge), dafür etwas langsamer, mehr Diesel und ggf. Maut wie ein schwerer LKW
+const TRAILERS = {
+  tr:    { name: 'Kleiner Anhänger',       cap: 1.0, price: 3900,  rentDay: 25,  fix: 15, kmF: 0.93, consF: 1.15 },
+  p75:   { name: 'Tandem-Anhänger',        cap: 3.5, price: 12500, rentDay: 60,  fix: 45, kmF: 0.92, consF: 1.18, maut: 0.22, heavy: true },
+  k18:   { name: 'Großer Anhänger',        cap: 10,  price: 32000, rentDay: 120, fix: 110, kmF: 0.92, consF: 1.2, maut: 0.34 },
+  kue18: { name: 'Kühl-Anhänger',          cap: 9,   price: 46000, rentDay: 160, fix: 140, kmF: 0.92, consF: 1.22, maut: 0.34 },
+};
+const trailerFor = tid => TRAILERS[tid] || null;
+const trailerOf = t => t.trailer ? TRAILERS[t.type] : null;
+// Daten eines LKWs inklusive Anhänger
+function truckSpec(t) {
+  const T = TTYPE[t.type], A = trailerOf(t);
+  if (!A) return T;
+  return { ...T, cap: Math.round((T.cap + A.cap) * 10) / 10, kmDay: Math.round(T.kmDay * A.kmF), cons: Math.round(T.cons * A.consF * 10) / 10,
+    maut: Math.max(T.maut, A.maut || 0), heavy: T.heavy || !!A.heavy };
+}
+// km pro Tag: LKW (+ Anhänger) × Fahrer-Sterne × zu zweit
+const truckSpeed = (p, t) => truckSpec(t).kmDay * driverFactor(driverOf(p, t)) * (teamOn(p, t) ? TEAM_FACTOR : 1);
+const trailerValue = t => t.trailer && t.trailer.owned ? round10(TRAILERS[t.type].price * Math.max(0.4, 0.8 - (G.day - t.trailer.since) / 3650)) : 0;
 function truckValue(t) {
   const T = TTYPE[t.type];
-  return round10(T.price * 0.82 * Math.max(0.2, 1 - t.km / 1000000) * (0.5 + 0.5 * t.cond / 100));
+  return round10(T.price * 0.82 * Math.max(0.2, 1 - t.km / 1000000) * (0.5 + 0.5 * t.cond / 100)) + trailerValue(t);
+}
+function addTrailer(p, t, buy) {
+  const A = trailerFor(t.type); if (!A || t.trailer || t.status !== 'frei') return false;
+  if (buy) { if (p.cash < A.price) return false; pay(p, 'trucks', A.price); }
+  t.trailer = { owned: !!buy, since: G.day };
+  logNow(p, `🚛 ${t.name} hat jetzt einen ${A.name} (${buy ? `gekauft für ${eur(A.price)}` : `gemietet für ${eur(A.rentDay)} am Tag`}). Nutzlast: ${num(truckSpec(t).cap)} t.`, 'good');
+  return true;
+}
+function removeTrailer(p, t) {
+  if (!t.trailer || t.status === 'unterwegs') return 0;
+  const v = trailerValue(t), A = TRAILERS[t.type];
+  if (v) earn(p, v, 'sales');
+  logNow(p, t.trailer.owned ? `🚛 Den ${A.name} von ${t.name} für ${eur(v)} verkauft.` : `🚛 Den gemieteten ${A.name} von ${t.name} zurückgegeben.`);
+  t.trailer = null; return v;
 }
 function fleetValue(p) { return p.trucks.reduce((s, t) => s + truckValue(t), 0); }
 function companyValue(p) { return p.cash - p.loan + fleetValue(p) + p2pNet(p); }
 function creditLimit(p) { return round10(30000 + fleetValue(p) * 0.5); }
+
+// Büromiete am Firmensitz: in jeder Stadt anders (zufällig je Spiel), erst im Spiel zu sehen
+const MOVE_COST = 4000;
+function initRents() { G.rent = {}; for (const c of CITIES) G.rent[c.id] = rint(c.k ? 25 : 40, c.k ? 100 : 150) * 10; }
+const rentAt = city => (G.rent && G.rent[city]) || 600;
+const rentOf = p => p.rentDeal && p.rentDeal.city === p.hq ? p.rentDeal.rent : rentAt(p.hq);
+const stationCity = p => p.station ? p.station.city || p.hq : null;
+function moveHq(p, city, deal) {
+  if (city === p.hq) return false;
+  const cost = deal ? 0 : MOVE_COST;
+  if (p.cash < cost) return false;
+  if (cost) pay(p, 'office', cost);
+  const old = p.hq;
+  if (p.station && !p.station.city) p.station.city = old;      // die Tankstelle bleibt, wo sie ist
+  p.branches = (p.branches || []).filter(b => b.city !== city);  // eine Niederlassung am neuen Ort wird zum Firmensitz
+  p.hq = city; p.rentDeal = deal ? { city, rent: deal } : null;
+  logNow(p, `🏢 Firmensitz von ${CITY[old].name} nach ${CITY[city].name} verlegt${cost ? ` (Umzug: ${eur(cost)})` : ''}. Neue Miete: ${eur(rentOf(p))} im Monat.`, 'good');
+  return true;
+}
+// Ein Boss-Fahrer: Sie selbst sitzen am Steuer (kein Lohn, kann nicht kündigen)
+function makeBoss(p, truckId = null) {
+  return { id: nextId(), boss: true, g: 'm', name: p.name, age: 60, skill: 1, wage: 0, mood: 80, truckId, absent: 0, leaving: false, since: G.day };
+}
+// Werbung auf dem LKW: Partnerfirmen zahlen jeden Monat – je besser der Ruf, desto mehr
+const AD_FIRMS = ['Morgengold', 'Morgengold', 'Morgengold'];
+const adFirms = () => [...new Set([...AD_FIRMS, ...Object.values(CARGO).flatMap(c => c.firms)])];
+const adMonthly = (p, t) => round10((150 + TTYPE[t.type].price * 0.004) * (0.5 + p.rep / 100) * rnd(0.85, 1.15));
+const adIncome = p => p.trucks.reduce((s, t) => s + (t.ad ? t.ad.monthly : 0), 0);
+function adMonth(p) {
+  for (const t of p.trucks) if (t.ad) {
+    if (p.rep < 25) { msg(p, `📢 ${t.ad.firm} kündigt die Werbung auf ${t.name}: „Mit Ihrem schlechten Ruf wollen wir nicht gesehen werden.“`, 'bad'); t.ad = null; continue; }
+    earn(p, t.ad.monthly, 'ads');
+    if (G.day >= t.ad.until) { msg(p, `📢 Der Werbevertrag mit ${t.ad.firm} auf ${t.name} ist ausgelaufen. Danke für die gute Zusammenarbeit!`, 'info'); t.ad = null; }
+  }
+}
 
 function makeDriver() {
   const w = chance(0.25);
@@ -124,11 +206,12 @@ function makeTruck(p, typeId, city) {
 
 function newGame(cfg) {
   G = {
-    version: 1, day: 0, cur: 0, nextId: 1, diesel: 1.65, mautFactor: 1,
+    version: 1, day: 0, cur: 0, nextId: 1, diesel: 1.65, mautFactor: 1, rent: null,
     winterUntil: -1, boom: null, goal: cfg.goal, goalReached: false,
     orders: [], driverPool: [], players: [], news: [], p2p: [],
   };
   initMarket();
+  initRents();
   cfg.players.forEach((pc, i) => {
     const p = {
       id: i, name: pc.name, company: pc.company || ('Spedition ' + pc.name), logo: typeof pc.logo === 'number' ? pc.logo : i * 3, color: PLAYER_COLORS[i], hq: pc.hq, cash: cfg.capital, loan: 0, look: pc.look || null,
@@ -137,11 +220,10 @@ function newGame(cfg) {
       negMonths: 0, bankrupt: false, history: [], stats: { deliveries: 0, late: 0 }, remindIdle: true,
     };
     p.spouse = makeSpouse();
-    // Startausrüstung: ein kleiner LKW mit Fahrer am Firmensitz
-    const t = makeTruck(p, 'p75', pc.hq);
-    const d = makeDriver(); d.skill = 2; d.wage = marketWage(2); d.mood = 75; d.truckId = t.id;
-    p.drivers.push(d);
-    msg(p, `Willkommen bei Ihrer neuen Spedition in ${CITY[pc.hq].name}! Sie besitzen einen ${TTYPE.p75.name} (${t.name}) mit ${d.g === 'w' ? 'Fahrerin' : 'Fahrer'} ${d.name}.`, 'good');
+    // Startausrüstung: der kleinste LKW – und der Chef fährt selbst
+    const t = makeTruck(p, 'tr', pc.hq);
+    p.drivers.push(makeBoss(p, t.id));
+    msg(p, `Willkommen bei Ihrer neuen Spedition in ${CITY[pc.hq].name}! Sie fangen klein an: mit einem ${TTYPE.tr.name} (${t.name}) – und Sie sitzen selbst am Steuer (1 Stern). Mit einem Lehrgang werden Sie besser. Die Büromiete hier: ${eur(rentAt(pc.hq))} im Monat.`, 'good');
     msg(p, 'Tipp: Unter „Aufträge“ finden Sie Ladungen. Annehmen kann nur ein LKW, der in der Abholstadt steht – sonst erst eine Leerfahrt dorthin. Vor jeder Fahrt volltanken! Dann oben auf „Tag beenden“ klicken.');
     G.players.push(p);
   });
@@ -188,19 +270,19 @@ function refreshOrders() {
   // (Aufträge kann man nur vor Ort annehmen – sonst gäbe es oft nur Leerfahrten)
   for (const p of G.players) if (!p.bankrupt) for (const t of p.trucks) {
     if (t.status !== 'frei' || isBlocked(t.city)) continue;
-    const T = TTYPE[t.type], need = 1 + p.trucks.filter(x => x.status === 'frei' && x.city === t.city && x.type === t.type).length;
+    const T = truckSpec(t), need = 1 + p.trucks.filter(x => x.status === 'frei' && x.city === t.city && x.type === t.type).length;
     let fit = G.orders.filter(o => o.from === t.city && o.owner === null && truckCanTake(t, o)).length;
     while (fit < need) { G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap })); fit++; }
   }
 }
 // Ankunftstag berechnen (Fahrtage ab startDay, Sonntagsfahrverbot beachten)
-function arrivalDay(km, T, d, startDay) {
-  const perDay = T.kmDay * driverFactor(d);
+function arrivalDay(km, T, d, startDay, speed) {
+  const perDay = speed || T.kmDay * driverFactor(d);
   let rest = km, day = startDay, guard = 0;
   while (rest > 0 && guard++ < 400) { if (!(T.heavy && isSunday(day))) rest -= perDay; day++; }
   return day;
 }
-function truckCanTake(t, o) { const T = TTYPE[t.type]; return T.cargo.includes(o.cargo) && T.cap >= o.weight; }
+function truckCanTake(t, o) { const T = truckSpec(t); return T.cargo.includes(o.cargo) && T.cap >= o.weight; }
 function truckReady(p, t) {
   const d = driverOf(p, t);
   return t.status === 'frei' && d && !d.leaving && (d.absent === 0 || t.temp > 0);
@@ -215,14 +297,14 @@ function hireTemp(p, t) {
   return true;
 }
 function tripPlan(p, t, o) {
-  const T = TTYPE[t.type], d = driverOf(p, t);
+  const T = truckSpec(t), d = driverOf(p, t);
   const empty = distKm(t.city, o.from), loaded = o.km, total = empty + loaded;
-  const arrive = arrivalDay(total, T, d, G.day);
+  const arrive = arrivalDay(total, T, d, G.day, truckSpeed(p, t));
   const days = arrive - G.day;
   const fuelL = total * T.cons * fuelFactor(d) * motorFactor(t) / 100;
   const fuelCost = fuelL * G.diesel;
   const maut = total * T.maut * G.mautFactor;
-  const wage = d ? d.wage / 30 * days : 0;
+  const wage = driversOf(p, t).reduce((s, x) => s + x.wage, 0) / 30 * days;
   const income = payFor(p, o);
   return { empty, loaded, total, arrive, days, fuelL, fuelCost, maut, wage, deadline: arrive + o.slack, income,
     profit: income - fuelCost - maut - wage };
@@ -250,11 +332,11 @@ function sendEmpty(p, t, cityId) {
 }
 // frac: 1 = volltanken, 0.5 = einen halben Tank nachfüllen, 0.25 = einen Viertel-Tank
 const fuelLiters = (t, frac = 1) => { const T = TTYPE[t.type], miss = Math.max(0, T.tank - t.fuel); return frac >= 1 ? miss : Math.min(miss, T.tank * frac); };
-const fuelPrice = (p, t, frac = 1) => fuelLiters(t, frac) * G.diesel * (p.station && t.city === p.hq ? STATION_DISCOUNT : 1);
+const fuelPrice = (p, t, frac = 1) => fuelLiters(t, frac) * G.diesel * (p.station && t.city === stationCity(p) ? STATION_DISCOUNT : 1);
 function refuelTruck(p, t, priceFactor = 1, frac = 1) {
   const liters = fuelLiters(t, frac);
   if (liters < 1) return 0;
-  if (p.station && t.city === p.hq && priceFactor <= 1) priceFactor *= STATION_DISCOUNT;
+  if (p.station && t.city === stationCity(p) && priceFactor <= 1) priceFactor *= STATION_DISCOUNT;
   const cost = liters * G.diesel * priceFactor;
   pay(p, 'fuel', cost);
   t.fuel = Math.min(TTYPE[t.type].tank, t.fuel + liters);
@@ -306,6 +388,8 @@ function processDay() {
     for (const d of p.drivers) if (d.absent > 0) { d.absent--; if (d.absent === 0) {
       if (d.training) { d.training = false; d.skill = Math.min(5, d.skill + 1); d.mood = clamp(d.mood + 5, 0, 100); msg(p, `🎓 ${d.name} hat den Lehrgang bestanden und hat jetzt ${d.skill} Sterne!`, 'good'); }
       else msg(p, `${d.name} ist wieder da und kann fahren.`, 'good'); } }
+    const rent = p.trucks.filter(t => t.trailer && !t.trailer.owned).reduce((s, t) => s + TRAILERS[t.type].rentDay, 0);
+    if (rent) pay(p, 'trailer', rent);
     for (const t of p.trucks) if (t.temp > 0) { t.temp--; const dd = driverOf(p, t); if (dd && dd.absent > 0 && !t.temp) msg(p, `Die Aushilfe von ${t.name} ist fertig – ${dd.name} fehlt aber noch ${dd.absent} Tag(e).`, 'warn'); }
     // Werkstatt
     for (const t of p.trucks) if (t.status === 'werkstatt') { t.workshop--; if (t.workshop <= 0) { t.status = 'frei'; msg(p, `${t.name} ist aus der Werkstatt zurück.`, 'good'); if (t.scam) workshopScam(p, t); } }
@@ -344,11 +428,11 @@ function moveTrucks(p, travelDay) {
   let autohof = 0;
   for (const t of p.trucks) {
     if (t.status !== 'unterwegs') continue;
-    const T = TTYPE[t.type], d = driverOf(p, t);
+    const T = truckSpec(t), d = driverOf(p, t);
     if (t.stranded) { if (p.pending.some(e => e.ev === 'leertank' && e.ctx.tid === t.id)) continue; t.stranded = false; }
     if (t.waitDays > 0) { t.waitDays--; continue; }
     if (T.heavy && isSunday(travelDay)) continue; // Sonntagsfahrverbot
-    let km = T.kmDay * driverFactor(d) * (winter ? 0.65 : 1) * (1 - (t.slow || 0));
+    let km = truckSpeed(p, t) * (winter ? 0.65 : 1) * (1 - (t.slow || 0));
     t.slow = 0;
     while (km > 0 && t.job) {
       const leg = t.job.legs[t.job.leg];
@@ -367,7 +451,7 @@ function moveTrucks(p, travelDay) {
       t.cond = Math.max(0, t.cond - step / 1500 * heat);
       t.tires = Math.max(0, t.tires - step / 1000 * heat);
       t.km += step; leg.done += step; km -= step;
-      if (d) d.km = (d.km || 0) + step;
+      for (const x of driversOf(p, t)) if (x.absent === 0) x.km = (x.km || 0) + step;
       if (leg.done >= leg.km - 0.01) {
         t.city = leg.to;
         t.job.leg++;
@@ -383,7 +467,7 @@ function moveTrucks(p, travelDay) {
 function finishJob(p, t) {
   const job = t.job, o = job.order, d = driverOf(p, t);
   t.job = null; t.status = 'frei';
-  if (d && o) d.deliveries = (d.deliveries || 0) + 1;
+  if (o) for (const x of driversOf(p, t)) x.deliveries = (x.deliveries || 0) + 1;
   if (!o) { msg(p, `${t.name} ist in ${CITY[t.city].name} angekommen.`); }
   else {
     const late = G.day - job.deadline;
@@ -416,9 +500,9 @@ function finishJob(p, t) {
     if (o.contract) msg(p, `📋 Wochenlieferung für ${o.firm} erledigt.`, 'good');
     msg(p, `${text}. Einnahme: ${eur(amount)}.`, type);
   }
-  if (d && d.leaving) {
-    p.drivers = p.drivers.filter(x => x !== d);
-    msg(p, `${d.name} hat die letzte Fahrt beendet und verlässt Ihre Firma. ${t.name} braucht einen neuen Fahrer.`, 'warn');
+  for (const x of driversOf(p, t)) if (x.leaving) {
+    p.drivers = p.drivers.filter(y => y !== x);
+    msg(p, `${x.name} hat die letzte Fahrt beendet und verlässt Ihre Firma.${driverOf(p, t) ? '' : ` ${t.name} braucht einen neuen Fahrer.`}`, 'warn');
   }
 }
 
@@ -426,10 +510,11 @@ function monthEnd(p) {
   const m = p.month;
   const wages = p.drivers.reduce((s, d) => s + d.wage, 0);
   pay(p, 'wages', wages);
-  pay(p, 'fixed', p.trucks.reduce((s, t) => s + TTYPE[t.type].fix, 0));
+  pay(p, 'fixed', p.trucks.reduce((s, t) => s + TTYPE[t.type].fix + (t.trailer && t.trailer.owned ? TRAILERS[t.type].fix : 0), 0));
   if (p.insured) pay(p, 'insurance', p.trucks.reduce((s, t) => s + TTYPE[t.type].ins, 0));
-  pay(p, 'office', 600 + 60 * p.trucks.length + BRANCH_MONTHLY * (p.branches || []).length + (p.station ? STATION_MONTHLY : 0));
+  pay(p, 'office', rentOf(p) + 60 * p.trucks.length + BRANCH_MONTHLY * (p.branches || []).length + (p.station ? STATION_MONTHLY : 0));
   if (p.loan > 0) pay(p, 'interest', p.loan * LOAN_RATE);
+  adMonth(p);
   if (p.alimony && p.alimony.months > 0) {
     pay(p, 'family', p.alimony.amount); p.alimony.months--;
     msg(p, `💸 Unterhalt an ${p.alimony.to}: ${eur(p.alimony.amount)} abgebucht.${p.alimony.months ? ` Noch ${p.alimony.months} Monat(e).` : ' Das war die letzte Zahlung – endlich frei!'}`, p.alimony.months ? 'warn' : 'good');
@@ -438,14 +523,14 @@ function monthEnd(p) {
   if (p.cash < 0) pay(p, 'interest', -p.cash * OVERDRAFT_RATE);
 
   // Stimmung der Fahrer
-  for (const d of p.drivers) {
+  for (const d of staff(p)) {
     d.mood = clamp(d.mood + (d.wage >= marketWage(d.skill) ? 3 : -6) + rint(-3, 3), 0, 100);
     if (d.mood < 20 && !d.leaving && chance(0.4)) driverQuits(p, d, `${d.name} ist sehr unzufrieden und kündigt.`);
   }
 
-  const costs = Object.entries(m).filter(([k]) => !['revenue', 'sales', 'trucks'].includes(k)).reduce((s, [, v]) => s + v, 0);
+  const costs = Object.entries(m).filter(([k]) => !INCOME_KEYS.includes(k)).reduce((s, [, v]) => s + v, 0);
   const prevMonth = dateOf(G.day - 1);
-  p.lastReport = { title: `${MONTHS[prevMonth.getMonth()]} ${prevMonth.getFullYear()}`, ...m, costs, result: m.revenue - costs };
+  p.lastReport = { title: `${MONTHS[prevMonth.getMonth()]} ${prevMonth.getFullYear()}`, ...m, costs, result: (m.revenue || 0) + (m.ads || 0) - costs };
   p.reportNew = true;
   p.month = newMonthStats();
   p.history.push({ t: p.lastReport.title, v: companyValue(p) });
@@ -464,6 +549,7 @@ function monthEnd(p) {
 }
 
 function driverQuits(p, d, text, anim = null) {
+  if (d.boss) return;
   const t = truckOf(p, d);
   if (t && t.status === 'unterwegs') {
     d.leaving = true;
@@ -623,10 +709,11 @@ const heatOn = () => G.day <= (G.heatUntil || -1);
 const enRoute = p => p.trucks.filter(t => t.status === 'unterwegs');
 const loadedRoute = p => enRoute(p).filter(t => t.job && t.job.order && t.job.legs[t.job.leg].loaded);
 const workingDrivers = p => p.drivers.filter(d => d.truckId && !d.leaving && d.absent === 0);
-const idleDrivers = p => p.drivers.filter(d => !d.leaving && d.absent === 0 && (!truckOf(p, d) || truckOf(p, d).status !== 'unterwegs'));
+const workingStaff = p => workingDrivers(p).filter(d => !d.boss);
+const idleDrivers = p => staff(p).filter(d => !d.leaving && d.absent === 0 && (!truckOf(p, d) || truckOf(p, d).status !== 'unterwegs'));
 const hwy = () => pick(AUTOBAHNEN);
 // Lohnforderungen frühestens 3 Monate nach der letzten und nur, wenn der Lohn nicht schon weit über Tarif liegt
-const raiseCandidates = p => workingDrivers(p).filter(d => G.day - (d.lastRaise ?? d.since) > 90 && d.wage < marketWage(d.skill) * 1.25);
+const raiseCandidates = p => workingStaff(p).filter(d => G.day - (d.lastRaise ?? d.since) > 90 && d.wage < marketWage(d.skill) * 1.25);
 // Der Ruf verändert die Bezahlung um bis zu ±10 %
 const payFor = (p, o) => round10(o.pay * (0.9 + p.rep * 0.002));
 
@@ -682,15 +769,15 @@ const EVENTS = [
         text: `${d.name} möchte ${days} Tage Urlaub nehmen. In der Zeit kann ${pron(d).er} nicht fahren.`,
         options: ['Urlaub genehmigen', 'Ablehnen – zu viel Arbeit'], anim: { k: 'urlaub', d: driverAnim(d) } });
     } },
-  { id: 'geburtstag', w: p => p.drivers.length ? 0.6 : 0, run(p) {
-      const d = pick(p.drivers);
+  { id: 'geburtstag', w: p => staff(p).length ? 0.6 : 0, run(p) {
+      const d = pick(staff(p));
       p.pending.push({ ev: 'geburtstag', ctx: { did: d.id }, title: '🎂 Geburtstag',
         text: `${d.name} hat heute Geburtstag und wird ${d.age + 1} Jahre alt.`,
         options: ['Ein Geschenk schicken (100 €)', 'Nur gratulieren'], anim: { k: 'geburtstag', d: driverAnim(d) } });
       d.age++;
     } },
-  { id: 'lotto', w: p => workingDrivers(p).length ? 0.1 : 0, run(p) {
-      const d = pick(workingDrivers(p));
+  { id: 'lotto', w: p => workingStaff(p).length ? 0.1 : 0, run(p) {
+      const d = pick(workingStaff(p));
       driverQuits(p, d, `🍀 ${d.name} hat im Lotto gewonnen und kündigt sofort!`, { k: 'lotto', d: driverAnim(d) });
     } },
   { id: 'diebstahl', w: p => loadedRoute(p).length * 0.4, run(p) {
@@ -757,8 +844,8 @@ const EVENTS = [
         options: ['Ja, Vertrag unterschreiben', 'Nein, danke'], anim: meAnim(p, 'vertrag', { bubble: 'Ein Rahmenvertrag?' }) });
     } },
   // ---------- Gute Nachrichten ----------
-  { id: 'fundgeld', w: p => workingDrivers(p).length ? 0.15 : 0, run(p) {
-      const d = pick(workingDrivers(p)), amount = rint(15, 80) * 10;
+  { id: 'fundgeld', w: p => workingStaff(p).length ? 0.15 : 0, run(p) {
+      const d = pick(workingStaff(p)), amount = rint(15, 80) * 10;
       p.pending.push({ ev: 'fundgeld', ctx: { did: d.id, amount }, title: '👛 Geldbörse gefunden',
         text: `${d.name} hat auf einem Rastplatz eine Geldbörse mit ${eur(amount)} gefunden. Was soll ${pron(d).er} damit machen?`,
         options: ['Beim Fundbüro abgeben', `Behalten (+${eur(amount)})`], anim: { k: 'fund', d: driverAnim(d) } });
@@ -795,6 +882,24 @@ const EVENTS = [
       const t = pick(enRoute(p).filter(t => driverOf(p, t))), d = driverOf(p, t);
       t.slow = Math.max(t.slow || 0, 0.5);
       msg(p, `😴 ${d.name} hat auf dem Rastplatz verschlafen – der Wecker im Handy war leer. ${t.name} verliert einen halben Tag.`, 'warn', { k: 'schlaf', d: driverAnim(d) });
+    } },
+  // ---------- Werbung auf dem LKW (Partnerfirma zahlt monatlich) ----------
+  { id: 'sponsor', w: p => p.rep >= 35 && p.trucks.some(t => !t.ad) && G.day - (p.lastSponsor ?? -99) > 14 && !p.pending.some(e => e.ev === 'sponsor') ? 0.3 + p.rep / 120 : 0, run(p) {
+      const t = pick(p.trucks.filter(t => !t.ad)), firm = chance(0.25) ? 'Morgengold' : pick(adFirms());
+      const monthly = adMonthly(p, t), months = rint(3, 12), bonus = p.rep >= 75 ? round10(monthly * rnd(0.8, 1.5)) : 0;
+      p.lastSponsor = G.day;
+      p.pending.push({ ev: 'sponsor', ctx: { tid: t.id, firm, monthly, months, bonus }, title: '📢 Werbung auf Ihrem LKW?',
+        text: `${firm} möchte auf ${t.name} (${TTYPE[t.type].name}) Werbung machen und zahlt dafür ${months} Monate lang ${eur(monthly)} im Monat${bonus ? ` – plus ${eur(bonus)} Startprämie, weil Ihre Spedition so einen guten Ruf hat` : ''}. Der LKW fährt ganz normal weiter.`,
+        options: [`Ja, Werbung draufkleben (+${eur(monthly)} im Monat)`, 'Nein, danke'], anim: tAn(p, t, 'sponsor', { firm }) });
+    } },
+  // ---------- Umzugsangebot: eine andere Stadt lockt mit günstiger Miete ----------
+  { id: 'umzug', w: p => G.day > 30 && G.day - (p.lastMoveOffer ?? 0) > 45 && !p.pending.some(e => e.ev === 'umzug') ? 0.12 : 0, run(p) {
+      const c = pick(CITIES.filter(c => c.id !== p.hq && !isBlocked(c.id)));
+      const rent = round10(Math.min(rentAt(c.id), rentOf(p)) * rnd(0.45, 0.75)), bonus = chance(0.4) ? rint(10, 30) * 100 : 0;
+      p.lastMoveOffer = G.day;
+      p.pending.push({ ev: 'umzug', ctx: { city: c.id, rent, bonus }, title: `🏢 Angebot aus ${c.name}`,
+        text: `Die Wirtschaftsförderung von ${c.name} möchte Ihre Spedition gewinnen: Büro und Hof für nur ${eur(rent)} Miete im Monat (jetzt zahlen Sie ${eur(rentOf(p))}). Den Umzug bezahlt die Stadt${bonus ? `, und es gibt ${eur(bonus)} Begrüßungsgeld` : ''}. Ihre LKWs bleiben, wo sie gerade sind.`,
+        options: [`Ja, nach ${c.name} umziehen`, 'Nein, wir bleiben hier'], anim: meAnim(p, 'umzug', { city: c.name, bubble: `Auf nach ${c.name}!` }) });
     } },
   // ---------- Zwischen den Spielern ----------
   { id: 'kundeweg', w: p => activePlayers().length > 1 && G.orders.some(o => o.owner === p.id && o.special && o.offerUntil >= G.day) ? 0.5 : 0, run(p) {
@@ -847,6 +952,23 @@ function strandTruck(p, t) {
 }
 
 const CHOICES = {
+  sponsor(p, c, i) {
+    const t = p.trucks.find(x => x.id === c.tid);
+    if (i !== 0) return `Sie lehnen ab. ${c.firm} fragt vielleicht ein anderes Mal wieder.`;
+    if (!t) return 'Der LKW gehört Ihnen nicht mehr.';
+    if (t.ad) return `${t.name} hat inzwischen schon Werbung.`;
+    t.ad = { firm: c.firm, monthly: c.monthly, until: G.day + c.months * 30, since: G.day };
+    if (c.bonus) earn(p, c.bonus, 'ads');
+    p.rep = clamp(p.rep + 1, 0, 100);
+    return `Abgemacht! ${t.name} fährt jetzt mit Werbung für ${c.firm} durchs Land. Jeden Monatsanfang kommen ${eur(c.monthly)} aufs Konto${c.bonus ? ` – die Startprämie von ${eur(c.bonus)} ist schon da` : ''}.`;
+  },
+  umzug(p, c, i) {
+    if (i !== 0) return 'Sie bleiben, wo Sie sind. Heimat ist Heimat!';
+    const old = CITY[p.hq].name;
+    if (!moveHq(p, c.city, c.rent)) return 'Der Umzug hat leider nicht geklappt.';
+    if (c.bonus) p.cash += c.bonus;   // Geschenk der Stadt
+    return `Die Kisten sind gepackt! Ihr Firmensitz ist jetzt in ${CITY[c.city].name} statt ${old}. Miete: nur noch ${eur(c.rent)} im Monat${c.bonus ? `, und ${eur(c.bonus)} Begrüßungsgeld sind schon auf dem Konto` : ''}. Neue LKWs stehen ab jetzt hier.`;
+  },
   zuladung(p, c, i) {
     const t = p.trucks.find(x => x.id === c.tid);
     if (i !== 0) return '';
@@ -1032,7 +1154,7 @@ const SMALL_DECISIONS = [
     } },
 ];
 const zuladungTrucks = p => loadedRoute(p).filter(t => { const l = t.job.legs[t.job.leg]; return l.km - l.done > 60 && !t.waitDays; });
-const freeDayDrivers = p => p.drivers.filter(d => { const t = truckOf(p, d); return t && t.status === 'frei' && !d.leaving && d.absent === 0; });
+const freeDayDrivers = p => staff(p).filter(d => { const t = truckOf(p, d); return t && t.status === 'frei' && !d.leaving && d.absent === 0; });
 
 // ---------- Speichern ----------
 // Mehrere Speicherplätze: Liste unter SLOTS_KEY, jedes Spiel unter SLOT_PREFIX + id
@@ -1103,6 +1225,11 @@ function migrate() {
   wxEnsure();
   for (const p of G.players) { if (p.spouse === undefined) p.spouse = makeSpouse(); if (p.cashPrev === undefined) p.cashPrev = p.cash; }
   for (const p of G.players) { if (p.valPrev === undefined) p.valPrev = companyValue(p); }
+  if (!G.rent) { initRents(); for (const p of G.players) G.rent[p.hq] = 600; }   // bisher zahlten alle 600 €
+  for (const p of G.players) {
+    if (p.month && p.month.ads === undefined) { p.month.ads = 0; p.month.trailer = 0; }
+    if (!p.bankrupt && !bossOf(p)) { p.drivers.push(makeBoss(p)); msg(p, '🧑‍✈️ Neu: Sie können jetzt selbst einen LKW fahren (1 Stern, kein Lohn)! Unter „Fahrer“ → „Mein Team“ teilen Sie sich einem LKW zu. Und jeder LKW kann jetzt auch zwei Fahrer haben – dann geht es schneller.', 'good'); }
+  }
 }
 // ---------- LKW-Händler: Tagespreise ----------
 function initMarket() { G.market = {}; G.marketPrev = {}; for (const T of TRUCK_TYPES) { G.market[T.id] = 1; G.marketPrev[T.id] = 1; } G.dealer = {}; }
@@ -1569,7 +1696,7 @@ function wxAt(poly, f) {
 }
 function wxTodayPath(p, t) {
   const T = TTYPE[t.type], pts = [];
-  let left = T.kmDay * driverFactor(driverOf(p, t)), li = t.job.leg, done = t.job.legs[li].done;
+  let left = truckSpeed(p, t), li = t.job.leg, done = t.job.legs[li].done;
   while (left > 0 && li < t.job.legs.length) {
     const leg = t.job.legs[li], poly = wxRoute(leg), step = Math.min(left, leg.km - done);
     const f0 = done / leg.km, f1 = (done + step) / leg.km;
@@ -1629,7 +1756,7 @@ function weatherHits(p, day) {
   for (const t of p.trucks) {
     if (t.status !== 'unterwegs' || !t.job) continue;
     const held = t.hold === day;
-    if (TTYPE[t.type].heavy && isSunday(day)) continue;
+    if (truckSpec(t).heavy && isSunday(day)) continue;
     const z = wxZoneOnPath(p, t, day);
     if (held) { t.hold = null; if (z) msg(p, `👍 Gut aufgepasst! ${t.name} hat ${WX[z.k].kurz} bei ${CITY[z.city].name} abgewartet und fährt jetzt weiter.`, 'good'); continue; }
     if (t.waitDays > 0) continue;

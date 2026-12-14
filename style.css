@@ -916,3 +916,16 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 .title-last { margin-top: .8rem; font-size: 1rem; opacity: .9; }
 .slotname { display: block; margin: 1rem 0 .6rem; max-width: 26rem; }
 .slotname input { width: 100%; }
+
+/* Chef als Fahrer, zu zweit, Anhänger, Werbung */
+.jcard.boss { border: 3px solid #f2b705; background: linear-gradient(#fffbea, #fff); }
+.jcard.boss .jsince { color: #8a6500; font-weight: 700; }
+.jteam { background: #e6f4ea; border-radius: 10px; padding: .35rem .6rem; margin: .3rem 0; font-size: .92em; }
+.tag.ad { background: #fff3c4; color: #6b4e00; border: 1px solid #e6c34a; }
+.adsticker { position: absolute; left: 6%; top: 4%; background: #fff8d6; color: #5a4300; border: 2px solid #e6b800; border-radius: 8px; padding: .1rem .5rem; font-size: .8rem; font-weight: 700; box-shadow: 0 2px 6px rgba(0,0,0,.25); transform: rotate(-4deg); z-index: 3; }
+.trpic { max-width: 26rem; margin: 0 auto .6rem; }
+.trpic .tthumb.big { background: #e6eef5; }
+.trchoice { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; margin-top: .6rem; }
+.trchoice > div { border: 2px solid #d5dbe3; border-radius: 12px; padding: .6rem .8rem; background: #fff; }
+.trchoice h3 { margin: 0 0 .3rem; }
+@media (max-width: 600px) { .trchoice { grid-template-columns: 1fr; } }

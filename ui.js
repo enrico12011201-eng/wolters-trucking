@@ -158,7 +158,7 @@ function renderSetup() {
           ${[[500000, '500.000 € Firmenwert'], [1000000, '1 Million € Firmenwert'], [2000000, '2 Millionen € Firmenwert'], [0, 'Kein Ziel – endlos spielen']].map(([v, l]) => `<option value="${v}" ${v === S.goal ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
       </div>
-      <p class="muted">Jede Firma startet mit einem kleinen LKW (7,5 t) und einem Fahrer. Klicken Sie auf die Figur, um Augen, Mund, Haare, Hut und mehr auszusuchen, und auf das Logo, um ein Firmenlogo zusammenzustellen (über 90 Zeichen, Buchstaben, Formen und Farben).</p>
+      <p class="muted">Jede Firma startet ganz klein: mit einem Kleintransporter – und Sie fahren selbst (1 Stern). Klicken Sie auf die Figur, um Augen, Mund, Haare, Hut und mehr auszusuchen, und auf das Logo, um ein Firmenlogo zusammenzustellen (über 90 Zeichen, Buchstaben, Formen und Farben).</p>
       <label class="slotname">Name für diesen Spielstand<input id="slotname" maxlength="40" value="${esc(S.slotName || defaultSlotName())}"></label>
       <button class="primary huge" data-act="startGame">🚚 Spiel starten</button>
       ${hasSave ? '<p class="muted small">Das neue Spiel bekommt einen eigenen Speicherplatz – Ihre anderen Spielstände bleiben erhalten.</p>' : ''}
@@ -245,8 +245,8 @@ const VIEWS = {
     if (!todo.length) todo.push(['good', '✅', 'Alles läuft! Sie können den Tag beenden.', 'endTurn', '', 'Tag beenden ▶']);
 
     const m = p.month;
-    const costs = Object.entries(m).filter(([k]) => !['revenue', 'sales', 'trucks'].includes(k)).reduce((s, [, v]) => s + v, 0);
-    const result = (m.revenue || 0) - costs, mx = Math.max(m.revenue || 0, costs, 1);
+    const costs = Object.entries(m).filter(([k]) => !INCOME_KEYS.includes(k)).reduce((s, [, v]) => s + v, 0);
+    const income = (m.revenue || 0) + (m.ads || 0), result = income - costs, mx = Math.max(income, costs, 1);
     const info = [];
     if (G.day <= G.winterUntil) info.push(`❄️ Winter: LKWs fahren bis ${fmtDate(G.winterUntil)} langsamer.`);
     if (G.boom && G.day <= G.boom.until) info.push(`🎪 Messe in ${CITY[G.boom.city].name} bis ${fmtDate(G.boom.until)}: bessere Aufträge.`);
@@ -284,10 +284,11 @@ const VIEWS = {
 
         <div class="dcols">
           <section class="dbox"><h2>💶 Dieser Monat</h2>
-            <div class="mrow"><span>Einnahmen</span><div class="mbar"><i class="in" style="width:${(m.revenue || 0) / mx * 100}%"></i></div><b class="good-t">${eur(m.revenue || 0)}</b></div>
+            <div class="mrow"><span>Einnahmen</span><div class="mbar"><i class="in" style="width:${income / mx * 100}%"></i></div><b class="good-t">${eur(income)}</b></div>
             <div class="mrow"><span>Ausgaben</span><div class="mbar"><i class="out" style="width:${costs / mx * 100}%"></i></div><b class="bad-t">${eur(costs)}</b></div>
             <div class="mres ${result < 0 ? 'neg' : 'pos'}">${result < 0 ? '📉 Verlust' : '📈 Gewinn'} bis jetzt: <b>${eur(result)}</b></div>
             <p class="muted small">Löhne, Versicherung, Steuern und Büro werden am Monatsanfang abgebucht.</p>
+            <p class="small">🏢 Büromiete in ${CITY[p.hq].name}: <b>${eur(rentOf(p))}</b> im Monat${adIncome(p) ? ` · 📢 Werbung auf LKWs: <b class="good-t">+${eur(adIncome(p))}</b> im Monat` : ''}</p>
             ${p.history.length >= 2 ? `<h3 class="dsub">Firmenwert pro Monat</h3>${historyChart(p, true)}` : ''}</section>
           <section class="dbox"><h2>📨 Neueste Nachrichten</h2>
             ${news ? `<ul class="dnews">${news}</ul>` : '<p class="muted">Noch keine Nachrichten.</p>'}
@@ -367,12 +368,13 @@ const VIEWS = {
   fahrer(p) {
     const truckOptions = d => {
       const cur = truckOf(p, d);
-      const free = p.trucks.filter(t => !driverOf(p, t));
+      const open = p.trucks.filter(t => t !== cur && t.status !== 'unterwegs' && driversOf(p, t).length < 2);
       const locked = cur && cur.status === 'unterwegs';
+      const label = t => { const o = driversOf(p, t).filter(x => x !== d); return `${esc(t.name)} (${TTYPE[t.type].name})${o.length ? ` – zu zweit mit ${esc(o[0].name)}` : ''}`; };
       return `<select data-change="assign" data-arg="${d.id}" ${locked ? 'disabled title="Der LKW ist unterwegs"' : ''}>
         <option value="">– kein LKW –</option>
-        ${cur ? `<option value="${cur.id}" selected>${esc(cur.name)} (${TTYPE[cur.type].name})</option>` : ''}
-        ${free.filter(t => t.status !== 'unterwegs').map(t => `<option value="${t.id}">${esc(t.name)} (${TTYPE[t.type].name})</option>`).join('')}</select>`;
+        ${cur ? `<option value="${cur.id}" selected>${label(cur)}</option>` : ''}
+        ${open.map(t => `<option value="${t.id}">${label(t)}</option>`).join('')}</select>`;
     };
     const status = d => d.leaving ? '<span class="jtag stop">kündigt</span>' : d.absent > 0 ? `<span class="jtag wait">fehlt noch ${d.absent} T.</span>`
       : truckOf(p, d) && truckOf(p, d).status === 'unterwegs' ? '<span class="jtag go">🚚 unterwegs</span>' : '<span class="jtag ok">✓ bereit</span>';
@@ -393,23 +395,24 @@ const VIEWS = {
         <div class="jbtns"><button class="jno" data-act="skipApplicant" data-arg="${d.id}" title="Absagen">✕<small>Absagen</small></button>
           <button class="jinfo" data-act="driverCard" data-arg="${d.id}" title="Profil ansehen">i<small>Profil</small></button>
           <button class="jyes" data-act="hire" data-arg="${d.id}" title="Einstellen">✓<small>Einstellen</small></button></div></div>`; };
-    const member = d => { const t = truckOf(p, d);
-      return `<div class="jcard team">
-        <div class="jtop">${status(d)}<span class="jsince">dabei seit ${fmtDate(d.since)}</span></div>
+    const member = d => { const t = truckOf(p, d), mate = t && driversOf(p, t).find(x => x !== d);
+      return `<div class="jcard team ${d.boss ? 'boss' : ''}">
+        <div class="jtop">${status(d)}<span class="jsince">${d.boss ? '👑 Chef – das sind Sie!' : `dabei seit ${fmtDate(d.since)}`}</span></div>
         <div class="jrow"><div class="javatar sm clickable" data-act="driverCard" data-arg="${d.id}" title="Profil ansehen">${avatarSvg(d, 84)}</div>
-          <div><h3>${esc(d.name)}</h3><div class="jstars">${stars(d.skill)}</div><small class="muted">${d.age} Jahre · ${num(Math.round(d.km || 0))} km · ${d.deliveries || 0} Lieferungen</small></div></div>
-        <div class="jmood"><span>${moodIcon(d.mood)} Stimmung</span><div class="jbar"><i style="width:${Math.round(d.mood)}%;background:${d.mood >= 60 ? 'var(--good)' : d.mood >= 30 ? 'var(--warn)' : 'var(--bad)'}"></i></div><b>${Math.round(d.mood)} %</b></div>
-        <div class="jline"><span>Lohn</span><b>${eur(d.wage)}${d.wage < marketWage(d.skill) ? ' <small class="warn-t">unter Tarif</small>' : ''}</b></div>
+          <div><h3>${esc(d.name)}</h3><div class="jstars">${stars(d.skill)}</div><small class="muted">${d.boss ? '' : `${d.age} Jahre · `}${num(Math.round(d.km || 0))} km · ${d.deliveries || 0} Lieferungen</small></div></div>
+        ${d.boss ? '' : `<div class="jmood"><span>${moodIcon(d.mood)} Stimmung</span><div class="jbar"><i style="width:${Math.round(d.mood)}%;background:${d.mood >= 60 ? 'var(--good)' : d.mood >= 30 ? 'var(--warn)' : 'var(--bad)'}"></i></div><b>${Math.round(d.mood)} %</b></div>`}
+        <div class="jline"><span>Lohn</span><b>${d.boss ? 'kein Lohn (Chef)' : `${eur(d.wage)}${d.wage < marketWage(d.skill) ? ' <small class="warn-t">unter Tarif</small>' : ''}`}</b></div>
         <label class="jline"><span>Fährt LKW</span>${truckOptions(d)}</label>
+        ${mate ? `<div class="jteam">👥 Fährt zu zweit mit <b>${esc(mate.name)}</b> – kommt ${Math.round((TEAM_FACTOR - 1) * 100)} % weiter am Tag</div>` : ''}
         ${t ? `<div class="jtruck">${truckThumb(t.type, 'small', false, truckLook(p, t))}</div>` : ''}
         <div class="jbtns team"><button class="ghost small" data-act="driverCard" data-arg="${d.id}">🪪 Profil</button>
           ${d.training ? '<span class="tag wait">🎓 auf Lehrgang</span>' : d.skill < 5 ? `<button class="small" data-act="train" data-arg="${d.id}" ${d.absent > 0 || (t && t.status === 'unterwegs') ? 'disabled title="Nur wenn der Fahrer gerade nicht fährt"' : ''}>🎓 Lehrgang (${eur(trainCost(d))})</button>` : ''}
-          <button class="bad small" data-act="fire" data-arg="${d.id}" ${t && t.status === 'unterwegs' ? 'disabled' : ''}>Entlassen</button></div></div>`; };
+          ${d.boss ? '' : `<button class="bad small" data-act="fire" data-arg="${d.id}" ${t && t.status === 'unterwegs' ? 'disabled' : ''}>Entlassen</button>`}</div></div>`; };
     const body = tab === 'bew'
       ? (pool.length ? `<div class="jgrid">${pool.map(applicant).join('')}</div>` : `<div class="jempty">📭 Keine neuen Bewerbungen.<br><small>Jeden Montag kommen neue.</small></div>`)
         + `<p class="jhint">Jeden Montag kommen neue Bewerbungen. Mehr Sterne = schneller, sparsamer, weniger Pannen und Kunden-Lob (siehe „Profil“).${G.players.length > 1 ? ' Die Bewerber sind für alle Spieler dieselben – wer zuerst kommt …' : ''}</p>`
       : (p.drivers.length ? `<div class="jgrid">${p.drivers.map(member).join('')}</div>` : `<div class="jempty">👥 Sie haben noch keine Fahrer.<br><small>Schauen Sie bei den Bewerbungen vorbei!</small></div>`)
-        + `<p class="jhint">Gute Fahrer (mehr Sterne) fahren schneller, brauchen weniger Diesel, schonen den LKW, machen weniger Fehler – und ab 4 Sternen zahlen Kunden einen Lob-Bonus. Mit einem Lehrgang bekommt ein Fahrer einen Stern mehr. Wer weniger als den Tariflohn bekommt, wird mit der Zeit unzufrieden. Beim Entlassen wird ein Monatslohn Abfindung fällig.</p>`;
+        + `<p class="jhint">Gute Fahrer (mehr Sterne) fahren schneller, brauchen weniger Diesel, schonen den LKW, machen weniger Fehler – und ab 4 Sternen zahlen Kunden einen Lob-Bonus. Mit einem Lehrgang bekommt ein Fahrer einen Stern mehr – auch Sie selbst. <b>Zu zweit</b> auf einem LKW muss keiner Pause machen: Der LKW kommt ${Math.round((TEAM_FACTOR - 1) * 100)} % weiter am Tag (dafür zwei Löhne). Wählen Sie dazu bei „Fährt LKW“ einen LKW, der schon einen Fahrer hat. Wer weniger als den Tariflohn bekommt, wird mit der Zeit unzufrieden. Beim Entlassen wird ein Monatslohn Abfindung fällig.</p>`;
     return `<div class="japp">
       <div class="japp-bar"><div class="japp-logo"><span class="jl-icon">🚚</span><div><b>FahrerFinder</b><small>Die Job-App für Berufskraftfahrer</small></div></div>
         <div class="japp-user">${logoSvg(logoOf(p), logoColorOf(p), 34)}<span>${esc(companyOf(p))}</span></div></div>
@@ -448,12 +451,12 @@ const VIEWS = {
     </div>
     <div class="card"><h2>📊 Monatsbericht ${r ? r.title : ''}</h2>
       ${r ? `<table class="slim">
-        ${line('Einnahmen aus Aufträgen', r.revenue, 'good-t')}
+        ${line('Einnahmen aus Aufträgen', r.revenue, 'good-t')}${line('Einnahmen aus Werbung auf LKWs', r.ads, 'good-t')}
         ${line('Diesel', r.fuel)}${line('Maut', r.maut)}${line('Löhne', r.wages)}${line('Reparaturen & Reifen', r.repairs)}
-        ${line('Bußgelder', r.fines)}${line('Versicherung', r.insurance)}${line('Steuern & Gebühren', r.fixed)}${line('Büro & Verwaltung', r.office)}
+        ${line('Bußgelder', r.fines)}${line('Versicherung', r.insurance)}${line('Steuern & Gebühren', r.fixed)}${line('Büro, Miete & Verwaltung', r.office)}${line('Anhänger-Miete', r.trailer)}
         ${line('Zinsen', r.interest)}${line('Familie & Unterhalt', r.family)}${line('Sonstiges', r.other)}
         <tr><td><b>Gewinn / Verlust</b></td><td class="r"><b class="${r.result < 0 ? 'bad-t' : 'good-t'}">${eur(r.result)}</b></td></tr>
-        ${line('LKW gekauft', r.trucks)}${line('LKW verkauft', r.sales)}
+        ${line('LKW & Anhänger gekauft', r.trucks)}${line('LKW & Anhänger verkauft', r.sales)}
       </table>` : '<p class="muted">Der erste Monatsbericht kommt am Monatsanfang.</p>'}
     </div></div>`;
   },
@@ -499,13 +502,13 @@ function truckIcon(T) {
 }
 
 function truckCard(p, t, idx = p.trucks.indexOf(t)) {
-  const T = TTYPE[t.type], d = driverOf(p, t);
+  const T = TTYPE[t.type], d = driverOf(p, t), mate = coDriverOf(p, t), A = trailerFor(t.type), S = truckSpec(t);
   let status = '', actions = '';
   if (t.status === 'unterwegs') {
     const job = t.job, leg = job.legs[job.leg];
     const rest = job.legs.slice(job.leg).reduce((s, l) => s + l.km - l.done, 0);
     const totalKm = job.legs.reduce((s, l) => s + l.km, 0);
-    const eta = arrivalDay(rest, T, d, G.day) + t.waitDays;
+    const eta = arrivalDay(rest, truckSpec(t), d, G.day, truckSpeed(p, t)) + t.waitDays;
     const target = job.legs[job.legs.length - 1].to;
     status = `<span class="tag go">unterwegs</span> ${leg.loaded ? 'beladen' : 'leer'} nach <b>${CITY[leg.to].name}</b>
       ${job.order ? `<br><small>${CARGO[job.order.cargo].name} (${num(job.order.weight)} t) nach ${CITY[target].name} · ${eur(job.order.pay)}</small>` : ''}
@@ -524,6 +527,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
       ${defectList(t).length ? `<button class="small primary" data-act="fixDefects" data-arg="${t.id}">🔧 Nur Defekte reparieren (${eur(defectCost(t))}${t.defect.motor ? ', 1 Tag' : ''})</button>` : ''}
       ${t.alarm ? '' : `<button class="small" data-act="alarm" data-arg="${t.id}">🚨 Alarmanlage einbauen (${eur(ALARM_PRICE)})</button>`}
       <button class="small" data-act="tires" data-arg="${t.id}" ${t.tires > 90 ? 'disabled' : ''}>🛞 Neue Reifen (${eur(T.tires)})</button>
+      ${A ? `<button class="small" data-act="trailer" data-arg="${t.id}">🚛 ${t.trailer ? 'Anhänger abgeben' : 'Anhänger mieten/kaufen'}</button>` : ''}
     </div>
     <div class="row actions">
       <select id="move${t.id}">${cityOpts('', '<option value="">Leerfahrt nach …</option>')}</select>
@@ -535,16 +539,17 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
     : `<span class="bad-t">👷 Kein Fahrer!</span> <a href="#" data-act="tab" data-arg="fahrer">Fahrer einstellen/zuteilen</a>`;
   const away = t.status === 'unterwegs', shop = t.status === 'werkstatt';
   const scene = away ? `<div class="bay-free away">🚚<small>Unterwegs nach ${CITY[t.job.legs[t.job.leg].to].name}</small></div>`
-    : `<div class="bay-truck ${shop ? 'lift' : ''}">${truckThumb(t.type, 'big', true, truckLook(p, t))}</div>${shop ? '<div class="bay-shop">🔧 In der Werkstatt</div>' : `<div class="bay-loc">📍 steht in ${CITY[t.city].name}</div>`}`;
+    : `<div class="bay-truck ${shop ? 'lift' : ''}">${truckThumb(t.type, 'big', true, truckLook(p, t))}${t.ad ? `<span class="adsticker">📢 ${esc(t.ad.firm)}</span>` : ''}</div>${shop ? '<div class="bay-shop">🔧 In der Werkstatt</div>' : `<div class="bay-loc">📍 steht in ${CITY[t.city].name}</div>`}`;
   return `<div class="bay ${away ? 'is-away' : ''} ${shop ? 'is-shop' : ''}">
     <div class="bay-scene"><div class="bay-wall"><span class="bay-plate">${esc(t.name)}</span></div><div class="bay-floor"><span class="bay-num">${String(idx + 1).padStart(2, '0')}</span></div>${scene}</div>
     <div class="bay-panel">
       <div class="bp-head"><div><h3>${esc(t.name)} <button class="link small" data-act="rename" data-arg="${t.id}" title="Umbenennen">✏️</button></h3>
-        <span class="muted">${T.name} · ${T.klasse} · ${num(Math.round(t.km))} km gefahren</span></div>
+        <span class="muted">${T.name}${t.trailer ? ' + Anhänger' : ''} · ${T.klasse} · ${num(S.cap)} t Nutzlast · ${num(Math.round(t.km))} km gefahren</span></div>
         <div class="bp-btns"><button class="small paintbtn" data-act="repaint" data-arg="${t.id}">🎨 Lackieren</button><button class="small paintbtn" data-act="decorate" data-arg="${t.id}">🎀 Schmücken</button></div></div>
       <p>${status}</p>
       ${defectList(t).length || t.alarm ? `<p class="deflist">${defectList(t).map(k => `<span class="tag stop">${DEFECTS[k].icon} ${DEFECTS[k].name}</span>`).join(' ')}${t.alarm ? ' <span class="tag go">🚨 Alarmanlage</span>' : ''}</p>` : ''}
-      <p>${driverLine}</p>
+      <p>${driverLine}${mate ? `<br><span class="who clickable" data-act="driverCard" data-arg="${mate.id}" title="Fahrerkarte ansehen">${avatarSvg(mate, 44)} ${esc(mate.name)} ${stars(mate.skill)}</span> ${teamOn(p, t) ? `<span class="tag go">👥 zu zweit: +${Math.round((TEAM_FACTOR - 1) * 100)} % am Tag</span>` : '<span class="tag wait">Beifahrer fehlt</span>'}` : ''}</p>
+      ${t.trailer || t.ad ? `<p class="deflist">${t.trailer ? `<span class="tag go">🚛 ${A.name} (${t.trailer.owned ? 'gekauft' : `gemietet, ${eur(A.rentDay)}/Tag`}) · Nutzlast ${num(S.cap)} t</span> ` : ''}${t.ad ? `<span class="tag ad">📢 Werbung für ${esc(t.ad.firm)}: +${eur(t.ad.monthly)}/Monat bis ${fmtDate(t.ad.until)}</span>` : ''}</p>` : ''}
       <div class="gauges">${bar(t.fuel / T.tank * 100, `⛽ Tank (${Math.round(t.fuel)} l)`)}${bar(t.cond, '🔧 Zustand')}${bar(t.tires, '🛞 Reifen')}</div>
       ${actions}
     </div>
@@ -618,18 +623,19 @@ function driverCard(id) {
   if (!d) return;
   const { home, hobby, food, music, saying, years } = driverFacts(d);
   const t = own && truckOf(p, d);
-  const rows = [['Alter', `${d.age} Jahre`], ['Wohnt in', home], ['Fährt LKW seit', `${years} Jahren`], ['Können', stars(d.skill)], ['Lohn', `${eur(d.wage)} im Monat`]];
+  const rows = d.boss ? [['Rolle', '👑 Chef der Firma'], ['Können', stars(d.skill)], ['Lohn', 'keiner – Ihnen gehört ja alles!']]
+    : [['Alter', `${d.age} Jahre`], ['Wohnt in', home], ['Fährt LKW seit', `${years} Jahren`], ['Können', stars(d.skill)], ['Lohn', `${eur(d.wage)} im Monat`]];
   if (own) rows.push(['Bei Ihnen seit', fmtDate(d.since)]);
   const stats = own ? `<div class="dstats"><div><small>Gefahren</small><b>${num(Math.round(d.km || 0))} km</b></div><div><small>Lieferungen</small><b>${d.deliveries || 0}</b></div>
     <div><small>Stimmung</small><b>${moodIcon(d.mood)} ${Math.round(d.mood)} %</b></div></div>` : '';
-  showModal({ title: own ? '🪪 Fahrerkarte' : '🪪 Bewerbung', wide: true,
+  showModal({ title: d.boss ? '🪪 Ihre Fahrerkarte' : own ? '🪪 Fahrerkarte' : '🪪 Bewerbung', wide: true,
     body: `<div class="dcard"><div class="dleft">${avatarSvg(d, 170)}<div class="dname">${esc(d.name)}</div>
         ${t ? `<div class="dtruck">${truckThumb(t.type, 'small', false, truckLook(p, t))}<span>fährt <b>${esc(t.name)}</b></span></div>` : own ? '<p class="muted">fährt zurzeit keinen LKW</p>' : ''}</div>
       <div class="dright"><table class="slim">${rows.map(([a, b]) => `<tr><td class="muted">${a}</td><td>${b}</td></tr>`).join('')}</table>
         ${stats}
-        <p>🎣 Hobby: <b>${hobby}</b><br>🍽️ Lieblingsessen: <b>${food}</b><br>📻 Hört im LKW: <b>${music}</b></p>
+        ${d.boss ? '<p>Sie fahren selbst! Mit einem Lehrgang (unter „Fahrer“ → „Mein Team“) bekommen Sie einen Stern mehr.</p>' : `<p>🎣 Hobby: <b>${hobby}</b><br>🍽️ Lieblingsessen: <b>${food}</b><br>📻 Hört im LKW: <b>${music}</b></p>`}
         <div class="perks"><b>Was bringen ${d.skill} Stern${d.skill > 1 ? 'e' : ''}?</b><ul>${starPerks(d.skill).map(x => `<li>${x}</li>`).join('')}</ul></div>
-        <p class="saying">${saying}</p></div></div>`,
+        ${d.boss ? '' : `<p class="saying">${saying}</p>`}</div></div>`,
     buttons: own ? [{ label: 'Schließen', cls: 'primary' }] : [{ label: 'Einstellen', cls: 'good', act: () => ACTIONS.hire(String(d.id)) }, { label: 'Schließen' }] });
 }
 
@@ -718,7 +724,7 @@ function fleetLive(p, compact = false) {
     let line;
     if (t.status === 'unterwegs') {
       const job = t.job, rest = job.legs.slice(job.leg).reduce((s, l) => s + l.km - l.done, 0), total = job.legs.reduce((s, l) => s + l.km, 0);
-      const target = job.legs[job.legs.length - 1].to, eta = arrivalDay(rest, T, d, G.day) + t.waitDays;
+      const target = job.legs[job.legs.length - 1].to, eta = arrivalDay(rest, truckSpec(t), d, G.day, truckSpeed(p, t)) + t.waitDays;
       line = `${roadBar(t, 1 - rest / total, job.legs[0].from, target)}
         <small>${job.order && !job.legs[job.leg].loaded ? `fährt erst leer nach ${CITY[job.legs[job.leg].to].name} zum Beladen · ` : ''}${job.order ? `${cargoIcon(job.order.cargo)} ${CARGO[job.order.cargo].name}` : 'Leerfahrt'} · ${Math.round((1 - rest / total) * 100)} % geschafft · noch ${num(Math.round(rest))} km · Ankunft ca. <b>${fmtDate(eta)}</b></small>`;
     } else if (t.status === 'werkstatt') line = `<span class="tag wait">🔧 in der Werkstatt</span> in ${CITY[t.city].name}`;
@@ -836,7 +842,7 @@ const ACTIONS = {
     logNow(p, `${d.name} wurde eingestellt${free ? ` und fährt ${free.name}` : ''}.`, 'good'); save(); render(); sayOne(SAY.hire);
   },
   fire(arg) {
-    const p = curP(), d = p.drivers.find(x => x.id === Number(arg));
+    const p = curP(), d = p.drivers.find(x => x.id === Number(arg)); if (!d || d.boss) return;
     showModal({ title: `${esc(d.name)} entlassen?`, body: `<p>Abfindung: <b>${eur(d.wage)}</b> (ein Monatslohn).</p>`,
       buttons: [{ label: 'Ja, entlassen', cls: 'bad', act: () => { pay(p, 'wages', d.wage); p.drivers = p.drivers.filter(x => x !== d); logNow(p, `${d.name} wurde entlassen.`); save(); render(); sayOne(SAY.fire); } }, { label: 'Abbrechen' }] });
   },
@@ -902,8 +908,9 @@ const CHANGES = {
   assign(v, arg) {
     const p = curP(), d = p.drivers.find(x => x.id === Number(arg));
     const target = v ? p.trucks.find(t => t.id === Number(v)) : null;
-    if (target) { const other = driverOf(p, target); if (other && other !== d) other.truckId = null; }
+    if (target) { const others = driversOf(p, target).filter(x => x !== d); if (others.length >= 2) others[1].truckId = null; }
     d.truckId = target ? target.id : null; save(); render();
+    if (target && driversOf(p, target).length === 2) toast(`👥 ${target.name} fährt jetzt zu zweit – ${Math.round((TEAM_FACTOR - 1) * 100)} % weiter am Tag!`);
   },
 };
 
@@ -920,17 +927,17 @@ function orderDialog(p, o) {
   };
   const fuelBtn = t => TTYPE[t.type].tank - t.fuel < 1 ? '' : `<div class="ofuel">${fuelButtons(p, t, f => `data-fuel="${t.id}" data-frac="${f}"`)}</div>`;
   const hereRows = here.map(({ t, plan }) => `<tr>
-    <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}</small></td>
+    <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}${t.trailer ? ' + Anhänger' : ''}${teamOn(p, t) ? ' · 👥 zu zweit' : ''}</small></td>
     <td>${tankCell(t, plan.fuelL)}</td>
     <td>${fmtDate(plan.arrive)}<br><small class="muted">${plan.days} Tag(e)</small></td>
     <td class="r">${eur(plan.fuelCost + plan.maut)}<br><small class="muted">Diesel + Maut</small></td>
     <td class="r"><b class="${plan.profit < 0 ? 'bad-t' : 'good-t'}">${eur(plan.profit)}</b></td>
     <td class="obtns">${fuelBtn(t)}<button class="good" data-pick="${t.id}">Losfahren</button></td></tr>`).join('');
   const awayRows = away.map(({ t, km }) => {
-    const arr = arrivalDay(km, TTYPE[t.type], driverOf(p, t), G.day), late = arr > o.offerUntil;
+    const arr = arrivalDay(km, truckSpec(t), driverOf(p, t), G.day, truckSpeed(p, t)), late = arr > o.offerUntil;
     return `<tr><td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}</small></td>
       <td>${CITY[t.city].name}<br><small class="muted">${num(km)} km leer</small></td>
-      <td>${tankCell(t, km * TTYPE[t.type].cons / 100)}</td>
+      <td>${tankCell(t, km * truckSpec(t).cons / 100)}</td>
       <td>${fmtDate(arr)}${late ? `<br><small class="bad-t">⚠ zu spät – Auftrag gilt nur bis ${fmtDate(o.offerUntil)}</small>` : ''}</td>
       <td class="obtns">${fuelBtn(t)}<button data-empty="${t.id}">🚚 Leerfahrt nach ${from}</button></td></tr>`;
   }).join('');
@@ -979,7 +986,11 @@ function showHelp() {
       <li><b>Abholen nur vor Ort:</b> Einen Auftrag kann nur ein LKW annehmen, der in der Abholstadt steht. Sonst schicken Sie ihn zuerst mit „Leerfahrt hin“ dorthin – der Auftrag wird aber nicht reserviert.</li>
       <li><b>Tanken nicht vergessen!</b> Getankt wird nur, wenn Sie tanken – einen Viertel-Tank, einen halben Tank oder voll. Wer mit zu wenig Diesel losfährt, bleibt liegen und muss den Pannendienst bezahlen.</li>
       <li><b>Wetterbericht:</b> In der Zeitung steht, wo heute und morgen Unwetter, Glätte oder Staus sind. Mit „Heute Pause machen“ kann ein LKW das abwarten.</li>
-      <li><b>Fahrer:</b> Jeder LKW braucht einen Fahrer. Fahrer wollen fair bezahlt werden – sonst kündigen sie.</li>
+      <li><b>Fahrer:</b> Jeder LKW braucht einen Fahrer. Fahrer wollen fair bezahlt werden – sonst kündigen sie. <b>Sie selbst</b> sind auch Fahrer (ohne Lohn) und können mit einem Lehrgang besser werden.</li>
+      <li><b>Zu zweit fahren:</b> Teilen Sie einem LKW zwei Fahrer zu (unter „Fahrer“). Dann muss keiner Pause machen, und der LKW kommt viel weiter am Tag – dafür zahlen Sie zwei Löhne.</li>
+      <li><b>Anhänger:</b> Kleintransporter, 7,5-Tonner und 18-Tonner können im Fuhrpark einen Anhänger mieten oder kaufen. Dann passen größere Ladungen drauf – das bringt mehr Geld. Dafür wird der LKW etwas langsamer und braucht mehr Diesel.</li>
+      <li><b>Firmensitz & Miete:</b> Die Büromiete ist in jeder Stadt anders. Im Fuhrpark unter „Firma ausbauen“ können Sie umziehen. Manchmal bietet eine Stadt auch von selbst einen günstigen Umzug an.</li>
+      <li><b>Werbung auf LKWs:</b> Haben Sie einen guten Ruf, fragen Firmen, ob sie auf Ihren LKWs Werbung machen dürfen. Das bringt jeden Monat Geld – je besser der Ruf, desto mehr.</li>
       <li><b>Bank:</b> Kredite helfen beim Kauf neuer LKWs. Die Versicherung schützt vor teuren Unfällen und Diebstahl.</li>
       <li><b>Kosten:</b> Diesel und Maut zahlen Sie beim Fahren. Löhne, Versicherung, Steuern und Büro werden am Monatsanfang abgebucht.</li>
       <li><b>Sonntags</b> dürfen LKWs über 7,5 t nicht fahren. Im Winter kann Schnee alles verlangsamen.</li>

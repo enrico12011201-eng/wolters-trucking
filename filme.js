@@ -334,6 +334,29 @@ Object.assign(SCENES, {
   werbung: { kind: 'portrait', title: 'Anzeige in der Zeitung', bg: bgPaper, bubble: 'Das ist meine Firma!', mood: 'happy', dur: 4.8,
     fg: (c, S) => { const s = clamp(S.t / 0.8, 0, 1); c.save(); c.translate(740, 240); c.scale(s, s); c.fillStyle = '#ffd43b'; c.fillRect(-180, -60, 360, 110); c.strokeStyle = '#222'; c.lineWidth = 4; c.strokeRect(-180, -60, 360, 110);
       ftext(c, S.anim.firma || 'Wolters Transporte', 0, -8, 28, '#222', 'center', '900'); ftext(c, 'Ihre Spedition – pünktlich & zuverlässig', 0, 28, 16, '#222'); c.restore(); } },
+  // --- Werbung auf dem LKW: Partnerfirma klebt ihr Plakat auf
+  sponsor: { title: 'Werbung auf dem LKW!', speed: 220, dur: 6.2,
+    setup: S => { const at = tFront(S) + 220 * 1.5; S.data.at = at;
+      fx(S, at - 420, (c, x) => { c.fillStyle = '#7d858e'; c.fillRect(x + 40, 120, 10, 180); c.fillRect(x + 250, 120, 10, 180); c.fillStyle = '#fff'; c.fillRect(x, 60, 300, 90); c.strokeStyle = '#1f3a5a'; c.lineWidth = 6; c.strokeRect(x, 60, 300, 90);
+        ftext(c, S.anim.firm || 'Morgengold', x + 150, 108, 30, '#1f3a5a', 'center', '900'); ftext(c, 'Werbepartner gesucht!', x + 150, 136, 16, '#c0392b'); }, true);
+      fx(S, at + 60, (c, x) => person(c, x, S, { color: '#9b4dca', clip: true, wave: S.speed < 5 && S.t < 3 }), false);
+      fx(S, 0, (c) => { if (!S.truck || S.t < 3.1) return; const L = (S.truck.a.side.x1 - S.truck.a.side.x0) * S.truck.k, k = clamp((S.t - 3.1) / 0.35, 0, 1);
+        const w = Math.min(L * 0.5, 320), h = Math.min(56, L * 0.16), cx = tFront(S) - L * 0.58, cy = tTop(S) + (GROUND - tTop(S)) * 0.36;
+        c.save(); c.translate(cx, cy); c.rotate((1 - k) * -0.5); c.scale(k, k); c.fillStyle = '#fffbe6'; roundRect(c, -w / 2, -h / 2, w, h, 8); c.fill(); c.strokeStyle = '#e8772e'; c.lineWidth = 4; roundRect(c, -w / 2, -h / 2, w, h, 8); c.stroke();
+        ftext(c, S.anim.firm || 'Morgengold', 0, h * 0.18, Math.min(30, h * 0.5), '#1f3a5a', 'center', '900'); c.restore(); }, false); },
+    tick: S => { const gap = S.data.at - S.worldX - tFront(S); if (gap < 0 && !S.data.go) { S.target = 0; S.braking = true; } if (S.t > 4.4 && !S.data.go) { S.data.go = true; S.target = 220; S.braking = false; } },
+    at: [[3.1, S => { SFX.click(); comic(S, 'Werbung drauf!', 260, 120, '#ffd43b', 50); }], [3.6, S => { SFX.coin(); for (let i = 0; i < 12; i++) S.parts.push({ kind: 'coin', x: tFront(S) - 80, y: tTop(S), vx: rnd(-140, 60), vy: rnd(-260, -100), life: 0, max: 1.6, size: 11, g: 420 }); }]] },
+  // --- Umzug: Kartons, neues Ortsschild
+  umzug: { kind: 'portrait', title: 'Umzug!', bg: bgGarden, bubble: 'Auf in die neue Stadt!', mood: 'happy', dur: 5.4, bubbleAt: 2.4,
+    fg: (c, S) => {
+      [[560, 340], [650, 340], [830, 340], [905, 340], [605, 292], [868, 292]].forEach(([x, y], i) => {
+        const k = clamp((S.t - 0.2 - i * 0.22) / 0.35, 0, 1), yy = y - (1 - k) * 260;
+        c.fillStyle = '#b9824a'; c.fillRect(x - 40, yy - 46, 80, 48); c.strokeStyle = '#7a5228'; c.lineWidth = 3; c.strokeRect(x - 40, yy - 46, 80, 48);
+        c.fillStyle = '#e9d3a8'; c.fillRect(x - 40, yy - 30, 80, 9); ftext(c, ['Akten', 'Büro', 'Kaffee', 'Pokale', 'Ordner', 'Chef'][i], x, yy - 4, 13, '#5a3a18'); });
+      const s = clamp((S.t - 1.9) / 0.45, 0, 1);
+      if (s > 0) { c.save(); c.translate(745, 205); c.scale(s, s); c.fillStyle = '#7d858e'; c.fillRect(-6, 30, 12, 140); c.fillStyle = '#f2c200'; roundRect(c, -160, -44, 320, 88, 10); c.fill();
+        c.strokeStyle = '#222'; c.lineWidth = 4; roundRect(c, -152, -36, 304, 72, 8); c.stroke(); ftext(c, S.anim.city || 'Neustadt', 0, 14, String(S.anim.city || '').length > 11 ? 26 : 36, '#111', 'center', '900'); c.restore(); } },
+    at: [[1.9, S => { SFX.fanfare(); burst(S, 745, 160, 50, 'confetti', { a0: 0.2, a1: Math.PI - 0.2, v0: 60, v1: 240, l0: 2.5, l1: 3.5 }); }]] },
 });
 
 // ---------- Testlauf: alle Filme nacheinander ----------
@@ -345,7 +368,7 @@ function filmShow(only) {
   const look = typeof randomLook === 'function' ? randomLook('filmshow') : null;
   const drv = { id: 7, name: 'Heinz Schmidt', g: 'm', age: 50, mood: 70 }, sp = { id: 3, name: 'Karin', g: 'w', age: 60, mood: 70, spouse: true };
   const me = look ? { fig: true, look, name: 'Opa', id: 0 } : drv;
-  const forMe = ['anruf', 'steuer', 'presse', 'pokal', 'vertrag', 'lob', 'kundeweg', 'weihnacht', 'neujahr', 'ostern', 'jubilaeum', 'werbung'];
+  const forMe = ['anruf', 'steuer', 'presse', 'pokal', 'vertrag', 'lob', 'kundeweg', 'weihnacht', 'neujahr', 'ostern', 'jubilaeum', 'werbung', 'umzug'];
   const el = document.createElement('div'); el.className = 'filmshow';
   el.innerHTML = '<div class="fs-box"><div class="fs-title"></div><div class="fs-scene"></div><div class="fs-bar"><span class="fs-count"></span><button class="fs-stop">■ Beenden</button></div></div>';
   document.body.appendChild(el);

@@ -35,7 +35,16 @@ const quadMatrix = q => `matrix(${((q[2] - q[0]) / 100).toFixed(4)} ${((q[3] - q
 function truckFrameSvg(tid, f, look) {
   const a = ART[tid], rows = Math.ceil(a.frames / a.cols), c = f % a.cols, r = Math.floor(f / a.cols);
   const pos = `x="${-c * a.fw}" y="${-r * a.fh}" width="${a.cols * a.fw}" height="${rows * a.fh}"`;
-  let s = `<svg class="tsvg" viewBox="0 0 ${a.fw} ${a.fh}" xmlns="http://www.w3.org/2000/svg"><image href="${sheetUrl(tid)}" ${pos}/>`;
+  // Anhänger (nur im Vorschaubild): eigenes Blender-Bild hinter dem LKW, Bildausschnitt wird bei Bedarf größer
+  const A = look && look.trailer && typeof TRAILER_ART !== 'undefined' && TRAILER_ART[tid];
+  const tra = A && A.frame === f ? A : null;
+  const vx = tra ? Math.min(0, tra.x) : 0, vy = tra ? Math.min(0, tra.y) : 0;
+  let s = `<svg class="tsvg" viewBox="${vx} ${vy} ${a.fw - vx} ${a.fh - vy}" xmlns="http://www.w3.org/2000/svg">`;
+  if (tra) {
+    const tp = `x="${tra.x}" y="${tra.y}" width="${tra.w}" height="${tra.h}"`;
+    s += `<image href="${IMG_BASE}${tid}_trailer.png${IMG_Q}" ${tp}/><image href="${IMG_BASE}${tid}_trailer_paint.png${IMG_Q}" ${tp} filter="url(#${paintFilter(look.paint || a.paint)})"/>`;
+  }
+  s += `<image href="${sheetUrl(tid)}" ${pos}/>`;
   if (a.paint) s += `<image href="${IMG_BASE}${tid}_paint.png" ${pos} filter="url(#${paintFilter(look && look.paint || a.paint)})"/>`;
   const q = a.logo && a.logo[f];
   if (q && look && look.logo != null) s += `<g transform="${quadMatrix(q)}" opacity=".95">${logoInner(look.logo, look.lc)}</g>`;
@@ -88,6 +97,7 @@ function hashStr(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.
 function seeded(seed) { let s = seed || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 function avatarSvg(d, size = 56, mood) {
   if (d.disguise) return disguiseSvg(d, size, mood);
+  if (d.boss && typeof figAvatar === 'function' && typeof G !== 'undefined' && G) { const o = G.players.find(q => q.drivers.includes(d)); if (o) return figAvatar(lookOf(o), size); }
   if (d.spouse && typeof figAvatar === 'function') return figAvatar(d.look || spouseLookOf(d), size);
   if (d.fig && typeof figAvatar === 'function') return figAvatar(typeof moodLook === 'function' && mood ? moodLook(d.look, mood) : d.look, size);   // die Spielfigur selbst
   if (typeof driverAvatar === 'function') return driverAvatar(d, size, mood);
