@@ -40,6 +40,16 @@ function bar(pct, label) {
   return `<div class="barline"><span>${label}</span><div class="bar ${cls}"><i style="width:${v}%"></i></div><span class="pct">${Math.round(v)} %</span></div>`;
 }
 const cityOpts = (sel, extra = '') => extra + CITIES.slice().sort((a, b) => a.name.localeCompare(b.name)).map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${c.name}</option>`).join('');
+// Tank-Knöpfe: ¼ Tank, ½ Tank, Voll (Viertel/Halb nur, wenn danach noch Platz ist)
+const FUEL_STEPS = [[0.25, '¼ Tank'], [0.5, '½ Tank'], [1, 'Voll']];
+function fuelButtons(p, t, attr) {
+  const T = TTYPE[t.type], miss = T.tank - t.fuel;
+  if (miss < 1) return '<span class="tag">⛽ Tank voll</span>';
+  const btns = FUEL_STEPS.filter(([f]) => f >= 1 || T.tank * f < miss - 1)
+    .map(([f, l]) => `<button class="small fuelb" ${attr(f)} title="${f >= 1 ? 'Ganz volltanken' : `Einen ${l} Diesel nachfüllen`}">${l}<br><small>${eur(fuelPrice(p, t, f))}</small></button>`).join('');
+  return `<span class="fuelgrp"><span class="fuel-l">⛽ Tanken:</span>${btns}</span>`;
+}
+const fuelToast = (t, f, c) => `${t.name} ${f >= 1 ? 'vollgetankt' : `${f === 0.5 ? 'einen halben Tank' : 'einen Viertel-Tank'} nachgefüllt`}: ${eur(c)} · Tank jetzt ${Math.round(t.fuel / TTYPE[t.type].tank * 100)} %`;
 function toast(text) {
   const el = document.createElement('div'); el.className = 'toast'; el.textContent = text;
   document.body.appendChild(el); setTimeout(() => el.classList.add('show'), 10);
@@ -461,9 +471,8 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
     status = `<span class="tag wait">in der Werkstatt</span> in ${CITY[t.city].name}`;
   } else {
     status = `<span class="tag">frei</span> in <b>${CITY[t.city].name}</b>`;
-    const fuelCost = (T.tank - t.fuel) * G.diesel;
     actions = `<div class="row actions">
-      <button class="small" data-act="refuel" data-arg="${t.id}" ${T.tank - t.fuel < 1 ? 'disabled' : ''}>⛽ Volltanken (${eur(fuelCost)})</button>
+      ${fuelButtons(p, t, f => `data-act="refuel" data-arg="${t.id}:${f}"`)}
       <button class="small" data-act="repair" data-arg="${t.id}" ${t.cond > 99 && !defectList(t).length ? 'disabled' : ''}>🔧 Werkstatt (${eur(repairCost(t) + defectCost(t))}, 1 Tag)</button>
       ${defectList(t).length ? `<button class="small primary" data-act="fixDefects" data-arg="${t.id}">🔧 Nur Defekte reparieren (${eur(defectCost(t))}${t.defect.motor ? ', 1 Tag' : ''})</button>` : ''}
       ${t.alarm ? '' : `<button class="small" data-act="alarm" data-arg="${t.id}">🚨 Alarmanlage einbauen (${eur(ALARM_PRICE)})</button>`}
@@ -706,7 +715,7 @@ const ACTIONS = {
   },
   takeOrder(arg) { orderDialog(curP(), G.orders.find(o => o.id === Number(arg))); },
   cityOrders(arg) { UI.orderCity = arg; ACTIONS.tab('auftraege'); },
-  refuel(arg) { const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); const c = refuelTruck(p, t); toast(`${t.name} vollgetankt: ${eur(c)}`); render(); sayOne(SAY.refuel); },
+  refuel(arg) { const [id, f] = String(arg).split(':'), fr = Number(f) || 1, p = curP(), t = p.trucks.find(x => x.id === Number(id)); const c = refuelTruck(p, t, 1, fr); toast(fuelToast(t, fr, c)); save(); render(); sayOne(SAY.refuel); },
   repair(arg) {
     const p = curP(), t = p.trucks.find(x => x.id === Number(arg)), rc = repairCost(t), c = rc + fixDefects(p, t);
     pay(p, 'repairs', rc); t.cond = 100; t.status = 'werkstatt'; t.workshop = 1;
@@ -850,11 +859,7 @@ function orderDialog(p, o) {
     const st = t.fuel >= need ? '<small class="good-t">reicht</small>' : full ? '<small class="warn-t">unterwegs Tankstopp</small>' : '<small class="bad-t">⚠ reicht nicht!</small>';
     return `⛽ <b>${Math.round(t.fuel / T.tank * 100)} %</b><br>${st}`;
   };
-  const fuelBtn = t => {
-    const T = TTYPE[t.type]; if (T.tank - t.fuel < 1) return '';
-    const c = (T.tank - t.fuel) * G.diesel * (p.station && t.city === p.hq ? STATION_DISCOUNT : 1);
-    return `<button class="small" data-fuel="${t.id}">⛽ Volltanken (${eur(c)})</button>`;
-  };
+  const fuelBtn = t => TTYPE[t.type].tank - t.fuel < 1 ? '' : `<div class="ofuel">${fuelButtons(p, t, f => `data-fuel="${t.id}" data-frac="${f}"`)}</div>`;
   const hereRows = here.map(({ t, plan }) => `<tr>
     <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}</small></td>
     <td>${tankCell(t, plan.fuelL)}</td>
@@ -874,7 +879,7 @@ function orderDialog(p, o) {
     body: `<p><b>${CARGO[o.cargo].name}</b>, ${num(o.weight)} t, ${num(o.km)} km · Auftraggeber: ${esc(o.firm)} · Bezahlung: <b>${eur(payFor(p, o))}</b></p>
       <p class="muted small">Die Ware wird in <b>${from}</b> abgeholt. Lieferfrist: geplante Ankunft + ${o.slack} Tag(e) Puffer. Angebot gilt bis ${fmtDate(o.offerUntil)}.</p>
       ${here.length ? `<h3>🚚 Ihre LKWs in ${from}</h3><table><thead><tr><th>LKW</th><th>Tank</th><th>Ankunft</th><th class="r">Kosten</th><th class="r">Gewinn ca.*</th><th></th></tr></thead><tbody>${hereRows}</tbody></table>
-        <p class="muted small">* nach Diesel, Maut und anteiligem Fahrerlohn. Getankt wird nur, wenn Sie auf „Volltanken“ klicken!</p>`
+        <p class="muted small">* nach Diesel, Maut und anteiligem Fahrerlohn. Getankt wird nur, wenn Sie auf „¼ Tank“, „½ Tank“ oder „Voll“ klicken!</p>`
       : `<p class="ohint">📍 In <b>${from}</b> steht gerade kein passender freier LKW. Schicken Sie erst einen LKW leer dorthin – dann können Sie den Auftrag annehmen, wenn er noch da ist.</p>`}
       ${away.length ? `<h3>${here.length ? 'Oder einen' : 'Einen'} LKW leer nach ${from} schicken</h3>
         <table><thead><tr><th>LKW</th><th>Steht in</th><th>Tank</th><th>Ankunft in ${from}</th><th></th></tr></thead><tbody>${awayRows}</tbody></table>
@@ -883,7 +888,7 @@ function orderDialog(p, o) {
     buttons: [{ label: 'Schließen' }] });
   const truck = b => p.trucks.find(x => x.id === Number(b));
   m.querySelectorAll('[data-fuel]').forEach(b => b.onclick = () => {
-    const t = truck(b.dataset.fuel), c = refuelTruck(p, t); toast(`${t.name} vollgetankt: ${eur(c)}`); sayOne(SAY.refuel);
+    const t = truck(b.dataset.fuel), fr = Number(b.dataset.frac) || 1, c = refuelTruck(p, t, 1, fr); toast(fuelToast(t, fr, c)); sayOne(SAY.refuel);
     save(); m.remove(); render(); orderDialog(p, G.orders.find(x => x.id === o.id));
   });
   m.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => {
@@ -913,7 +918,7 @@ function showHelp() {
       <li><b>Karte:</b> Mit „＋ näher“ und „－ weiter weg“ oder dem Mausrad zoomen, mit gedrückter Maustaste verschieben.</li>
       <li><b>Fuhrpark:</b> Hier tanken Sie, bringen LKWs in die Werkstatt, kaufen neue Reifen oder verkaufen LKWs. Schlechter Zustand und alte Reifen führen zu Pannen!</li>
       <li><b>Abholen nur vor Ort:</b> Einen Auftrag kann nur ein LKW annehmen, der in der Abholstadt steht. Sonst schicken Sie ihn zuerst mit „Leerfahrt hin“ dorthin – der Auftrag wird aber nicht reserviert.</li>
-      <li><b>Tanken nicht vergessen!</b> Getankt wird nur, wenn Sie auf „Volltanken“ klicken. Wer mit zu wenig Diesel losfährt, bleibt liegen und muss den Pannendienst bezahlen.</li>
+      <li><b>Tanken nicht vergessen!</b> Getankt wird nur, wenn Sie tanken – einen Viertel-Tank, einen halben Tank oder voll. Wer mit zu wenig Diesel losfährt, bleibt liegen und muss den Pannendienst bezahlen.</li>
       <li><b>Wetterbericht:</b> In der Zeitung steht, wo heute und morgen Unwetter, Glätte oder Staus sind. Mit „Heute Pause machen“ kann ein LKW das abwarten.</li>
       <li><b>Fahrer:</b> Jeder LKW braucht einen Fahrer. Fahrer wollen fair bezahlt werden – sonst kündigen sie.</li>
       <li><b>Bank:</b> Kredite helfen beim Kauf neuer LKWs. Die Versicherung schützt vor teuren Unfällen und Diebstahl.</li>

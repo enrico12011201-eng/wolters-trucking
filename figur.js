@@ -406,7 +406,7 @@ const SAY = {
   fire: ['Tut mir leid, es geht nicht anders.', 'Schade, aber so ist das Geschäft.'],
   loan: ['Geld von der Bank – ab in die Kasse!', 'Kredit genommen. Das zahl ich zurück!'],
   repay: ['Schulden weg – herrlich!', 'Zurückgezahlt! Die Bank kann mich mal … loben.'],
-  refuel: ['Volltanken, bitte!', 'Tank ist voll!'],
+  refuel: ['Diesel ist drin!', 'Tanken erledigt!', 'So, jetzt kann es losgehen!'],
   repair: ['Ab in die Werkstatt!', 'Einmal durchchecken, bitte!'],
   tires: ['Neue Reifen – rollt wieder!', 'Frische Reifen drauf!'],
   move: ['Leerfahrt – na gut, auf geht’s!'],

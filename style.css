@@ -897,3 +897,10 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 
 .hdr.savenow { background: #2e7d32; color: #fff; border-color: #2e7d32; }
 .hdr.savenow:hover { background: #256a29; }
+
+/* Tank-Knöpfe ¼ / ½ / Voll */
+.fuelgrp { display: inline-flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
+.fuelgrp .fuel-l { font-weight: 700; }
+.fuelb { line-height: 1.15; min-width: 4.6rem; }
+.fuelb small { font-weight: 400; opacity: .85; }
+.ofuel { margin-bottom: .3rem; }

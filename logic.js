@@ -248,14 +248,16 @@ function sendEmpty(p, t, cityId) {
   t.status = 'unterwegs';
   logNow(p, `${t.name} fährt leer nach ${CITY[cityId].name} (${num(km)} km).`);
 }
-function refuelTruck(p, t, priceFactor = 1) {
-  const T = TTYPE[t.type];
-  const liters = T.tank - t.fuel;
+// frac: 1 = volltanken, 0.5 = einen halben Tank nachfüllen, 0.25 = einen Viertel-Tank
+const fuelLiters = (t, frac = 1) => { const T = TTYPE[t.type], miss = Math.max(0, T.tank - t.fuel); return frac >= 1 ? miss : Math.min(miss, T.tank * frac); };
+const fuelPrice = (p, t, frac = 1) => fuelLiters(t, frac) * G.diesel * (p.station && t.city === p.hq ? STATION_DISCOUNT : 1);
+function refuelTruck(p, t, priceFactor = 1, frac = 1) {
+  const liters = fuelLiters(t, frac);
   if (liters < 1) return 0;
   if (p.station && t.city === p.hq && priceFactor <= 1) priceFactor *= STATION_DISCOUNT;
   const cost = liters * G.diesel * priceFactor;
   pay(p, 'fuel', cost);
-  t.fuel = T.tank;
+  t.fuel = Math.min(TTYPE[t.type].tank, t.fuel + liters);
   return cost;
 }
 // aktuelle Position eines LKWs als [Längengrad, Breitengrad]
