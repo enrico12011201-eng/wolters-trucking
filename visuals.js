@@ -48,8 +48,19 @@ function truckFrameSvg(tid, f, look) {
   if (a.paint) s += `<image href="${IMG_BASE}${tid}_paint.png" ${pos} filter="url(#${paintFilter(look && look.paint || a.paint)})"/>`;
   const q = a.logo && a.logo[f];
   if (q && look && look.logo != null) s += `<g transform="${quadMatrix(q)}" opacity=".95">${logoInner(look.logo, look.lc)}</g>`;
+  if (q && look && look.ad) s += adBannerSvg(q, tid, look.ad);
   if (look && look.deco && typeof decoSvg === 'function') s += decoSvg(a, f, look.deco, tid);
   return s + '</svg>';
+}
+// Werbeschild des Partners auf der Seitenwand (in den Koordinaten des Logo-Felds: 0..100 = Logo)
+const AD_BOX = { tr: [-100, 106, 290, 42], p75: [-60, 106, 220, 46], k18: [112, 16, 285, 68], kue18: [112, 16, 265, 68], sz: [115, 10, 330, 80],
+  kuesz: [115, 12, 340, 76], tank: [115, 0, 560, 100], tief: [-45, 106, 190, 50] };
+function adBannerSvg(q, tid, firm) {
+  const [x, y, w, h] = AD_BOX[tid] || [-60, 104, 220, 34], vert = h > w;
+  const txt = esc(firm), fs = vert ? w * 0.42 : h * 0.62, len = Math.min((vert ? h : w) - 16, String(firm).length * fs * 0.62);
+  const t = vert ? `<text transform="translate(${x + w / 2 + fs * 0.35} ${y + h / 2}) rotate(-90)" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="900" font-family="Arial,sans-serif" fill="#1f3a5a" textLength="${len.toFixed(1)}" lengthAdjust="spacingAndGlyphs">${txt}</text>`
+    : `<text x="${x + w / 2}" y="${y + h * 0.71}" text-anchor="middle" font-size="${fs.toFixed(1)}" font-weight="900" font-family="Arial,sans-serif" fill="#1f3a5a" textLength="${len.toFixed(1)}" lengthAdjust="spacingAndGlyphs">${txt}</text>`;
+  return `<g transform="${quadMatrix(q)}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="5" fill="#fffbe6" stroke="#e8772e" stroke-width="4"/>${t}</g>`;
 }
 // Seitenansicht als SVG (für kleine Fortschrittsbalken)
 function sideSvg(tid, look, w, ml) {
@@ -63,7 +74,7 @@ function sideSvg(tid, look, w, ml) {
 function truckThumb(tid, cls = '', clickable = true, look = null) {
   const a = ART[tid];
   if (!a) return `<span class="ticon">🚚</span>`;
-  const arg = look ? `${tid}|${look.paint}|${look.logo ?? ''}|${look.lc}|${look.deco && typeof decoCode === 'function' ? decoCode(look.deco) : ''}` : tid;
+  const arg = look ? `${tid}|${look.paint}|${look.logo ?? ''}|${look.lc}|${look.deco && typeof decoCode === 'function' ? decoCode(look.deco) : ''}|${look.ad ? esc(look.ad).replace(/\|/g, '') : ''}` : tid;
   return `<div class="tthumb ${cls}" ${clickable ? `data-act="view360" data-arg="${arg}" title="Zum Drehen anklicken"` : ''}>${truckFrameSvg(tid, a.thumb, look)}${clickable ? '<span class="t360">360°</span>' : ''}</div>`;
 }
 function open360(tid, look) {

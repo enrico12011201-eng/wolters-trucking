@@ -884,7 +884,7 @@ const EVENTS = [
       msg(p, `😴 ${d.name} hat auf dem Rastplatz verschlafen – der Wecker im Handy war leer. ${t.name} verliert einen halben Tag.`, 'warn', { k: 'schlaf', d: driverAnim(d) });
     } },
   // ---------- Werbung auf dem LKW (Partnerfirma zahlt monatlich) ----------
-  { id: 'sponsor', w: p => p.rep >= 35 && p.trucks.some(t => !t.ad) && G.day - (p.lastSponsor ?? -99) > 14 && !p.pending.some(e => e.ev === 'sponsor') ? 0.3 + p.rep / 120 : 0, run(p) {
+  { id: 'sponsor', w: p => p.rep >= 35 && p.trucks.some(t => !t.ad) && G.day - (p.lastSponsor ?? -99) > 75 && !p.pending.some(e => e.ev === 'sponsor') ? 0.06 + p.rep / 1000 : 0, run(p) {
       const t = pick(p.trucks.filter(t => !t.ad)), firm = chance(0.25) ? 'Morgengold' : pick(adFirms());
       const monthly = adMonthly(p, t), months = rint(3, 12), bonus = p.rep >= 75 ? round10(monthly * rnd(0.8, 1.5)) : 0;
       p.lastSponsor = G.day;

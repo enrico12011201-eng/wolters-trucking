@@ -539,7 +539,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
     : `<span class="bad-t">👷 Kein Fahrer!</span> <a href="#" data-act="tab" data-arg="fahrer">Fahrer einstellen/zuteilen</a>`;
   const away = t.status === 'unterwegs', shop = t.status === 'werkstatt';
   const scene = away ? `<div class="bay-free away">🚚<small>Unterwegs nach ${CITY[t.job.legs[t.job.leg].to].name}</small></div>`
-    : `<div class="bay-truck ${shop ? 'lift' : ''}">${truckThumb(t.type, 'big', true, truckLook(p, t))}${t.ad ? `<span class="adsticker">📢 ${esc(t.ad.firm)}</span>` : ''}</div>${shop ? '<div class="bay-shop">🔧 In der Werkstatt</div>' : `<div class="bay-loc">📍 steht in ${CITY[t.city].name}</div>`}`;
+    : `<div class="bay-truck ${shop ? 'lift' : ''}">${truckThumb(t.type, 'big', true, truckLook(p, t))}</div>${shop ? '<div class="bay-shop">🔧 In der Werkstatt</div>' : `<div class="bay-loc">📍 steht in ${CITY[t.city].name}</div>`}`;
   return `<div class="bay ${away ? 'is-away' : ''} ${shop ? 'is-shop' : ''}">
     <div class="bay-scene"><div class="bay-wall"><span class="bay-plate">${esc(t.name)}</span></div><div class="bay-floor"><span class="bay-num">${String(idx + 1).padStart(2, '0')}</span></div>${scene}</div>
     <div class="bay-panel">
@@ -852,7 +852,7 @@ const ACTIONS = {
   toggleRemind() { const p = curP(); p.remindIdle = !p.remindIdle; save(); render(); },
   toggleScenes() { localStorage.setItem(SCENE_KEY, scenesOn() ? '0' : '1'); render(); },
   toggleSound() { SFX.toggle(); render(); },
-  view360(arg) { const [tid, paint, logo, lc, deco] = String(arg).split('|'); open360(tid, paint ? { paint, logo: logo === '' ? null : Number(logo), lc, deco: typeof decoParse === 'function' ? decoParse(deco) : null } : null); },
+  view360(arg) { const [tid, paint, logo, lc, deco, ad] = String(arg).split('|'); open360(tid, paint ? { paint, logo: logo === '' ? null : Number(logo), lc, deco: typeof decoParse === 'function' ? decoParse(deco) : null, ad: ad || null } : null); },
   driverCard(arg) { driverCard(Number(arg)); },
   replayLog(arg) { replayScene(curP().log[Number(arg)]); },
   replayInbox(arg) { replayScene(curP().inbox[Number(arg)]); },
