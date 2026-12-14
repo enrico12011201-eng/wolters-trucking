@@ -139,7 +139,7 @@ function newGame(cfg) {
     p.spouse = makeSpouse();
     // Startausrüstung: ein kleiner LKW mit Fahrer am Firmensitz
     const t = makeTruck(p, 'p75', pc.hq);
-    const d = makeDriver(); d.skill = 3; d.wage = marketWage(3); d.mood = 75; d.truckId = t.id;
+    const d = makeDriver(); d.skill = 2; d.wage = marketWage(2); d.mood = 75; d.truckId = t.id;
     p.drivers.push(d);
     msg(p, `Willkommen bei Ihrer neuen Spedition in ${CITY[pc.hq].name}! Sie besitzen einen ${TTYPE.p75.name} (${t.name}) mit ${d.g === 'w' ? 'Fahrerin' : 'Fahrer'} ${d.name}.`, 'good');
     msg(p, 'Tipp: Unter „Aufträge“ finden Sie Ladungen. Annehmen kann nur ein LKW, der in der Abholstadt steht – sonst erst eine Leerfahrt dorthin. Vor jeder Fahrt volltanken! Dann oben auf „Tag beenden“ klicken.');
@@ -1425,18 +1425,6 @@ function wxZoneOnPath(p, t, day) {
   const pts = wxTodayPath(p, t);
   return wxZones(day).find(z => { const c = wxXY(z.city); return pts.some(q => wxDist(q, c) <= z.r); }) || null;
 }
-// Vorschau für einen Auftrag/eine Leerfahrt: Durch welche Wettergebiete führt die Strecke heute bzw. morgen?
-function wxTripRisk(p, t, legs) {
-  const per = TTYPE[t.type].kmDay * driverFactor(driverOf(p, t)), pts = [], out = [];
-  let km0 = 0;
-  for (const leg of legs) { if (!leg.km) continue; const poly = wxRoute(leg); for (let k = 0; k <= 14; k++) pts.push({ km: km0 + leg.km * k / 14, q: wxAt(poly, k / 14) }); km0 += leg.km; }
-  [0, 1].forEach(dd => {
-    const part = pts.filter(s => s.km >= dd * per - 1 && s.km <= (dd + 1) * per + 1);
-    for (const z of wxZones(G.day + dd)) { const c = wxXY(z.city); if (part.some(s => wxDist(s.q, c) <= z.r)) out.push({ z, when: dd ? 'morgen' : 'heute' }); }
-  });
-  return out;
-}
-const wxRiskText = r => r.map(({ z, when }) => `${WX[z.k].icon} ${when} ${WX[z.k].name} bei ${CITY[z.city].name}`).join(' · ');
 // Folgen für einen LKW, der durch das Gebiet fährt
 function wxHit(p, t, z) {
   const W = WX[z.k], where = CITY[z.city].name, an = k => ({ k, t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
