@@ -151,7 +151,10 @@ function makeOrder(from, opts = {}) {
   const sizeRef = opts.maxCap ? { cap: opts.maxCap } : pick(carriers);
   const weight = Math.max(0.3, Math.round(sizeRef.cap * rnd(0.4, 1) * 10) / 10);
   const km = distKm(from, to);
-  let price = 200 + km * 0.45 + weight * km * CARGO[cargo].rate * rnd(0.9, 1.2);
+  // Leichte Ladungen (passen in den Transporter) zahlen etwas weniger pro km,
+  // mittlere Ladungen (1,2–3 t: zu schwer für den Transporter) bekommen einen Aufschlag – sonst lohnt der 7,5-Tonner nicht
+  let price = 200 + km * (weight <= 1.2 ? 0.40 : 0.45) + weight * km * CARGO[cargo].rate * rnd(0.9, 1.2);
+  if (weight > 1.2 && weight <= 3) price *= 1.22;
   if (G.boom && G.day <= G.boom.until && (from === G.boom.city || to === G.boom.city)) price *= 1.3;
   if (opts.bonus) price *= opts.bonus;
   return {
@@ -186,7 +189,16 @@ function arrivalDay(km, T, d, startDay) {
 function truckCanTake(t, o) { const T = TTYPE[t.type]; return T.cargo.includes(o.cargo) && T.cap >= o.weight; }
 function truckReady(p, t) {
   const d = driverOf(p, t);
-  return t.status === 'frei' && d && d.absent === 0 && !d.leaving;
+  return t.status === 'frei' && d && !d.leaving && (d.absent === 0 || t.temp > 0);
+}
+// Aushilfsfahrer: fährt den LKW, solange der eigene Fahrer fehlt (krank, Urlaub, Lehrgang)
+const TEMP_DAY = 190;
+const tempCost = (p, t) => { const d = driverOf(p, t); return d && d.absent > 0 ? d.absent * TEMP_DAY : 0; };
+function hireTemp(p, t) {
+  const d = driverOf(p, t); if (!d || !(d.absent > 0) || t.temp > 0) return false;
+  pay(p, 'wages', d.absent * TEMP_DAY); t.temp = d.absent;
+  logNow(p, `Eine Aushilfe fährt ${t.name} für ${d.absent} Tag(e), bis ${d.name} wieder da ist. Kosten: ${eur(d.absent * TEMP_DAY)}.`);
+  return true;
 }
 function tripPlan(p, t, o) {
   const T = TTYPE[t.type], d = driverOf(p, t);
@@ -278,6 +290,7 @@ function processDay() {
     for (const d of p.drivers) if (d.absent > 0) { d.absent--; if (d.absent === 0) {
       if (d.training) { d.training = false; d.skill = Math.min(5, d.skill + 1); d.mood = clamp(d.mood + 5, 0, 100); msg(p, `🎓 ${d.name} hat den Lehrgang bestanden und hat jetzt ${d.skill} Sterne!`, 'good'); }
       else msg(p, `${d.name} ist wieder da und kann fahren.`, 'good'); } }
+    for (const t of p.trucks) if (t.temp > 0) { t.temp--; const dd = driverOf(p, t); if (dd && dd.absent > 0 && !t.temp) msg(p, `Die Aushilfe von ${t.name} ist fertig – ${dd.name} fehlt aber noch ${dd.absent} Tag(e).`, 'warn'); }
     // Werkstatt
     for (const t of p.trucks) if (t.status === 'werkstatt') { t.workshop--; if (t.workshop <= 0) { t.status = 'frei'; msg(p, `${t.name} ist aus der Werkstatt zurück.`, 'good'); if (t.scam) workshopScam(p, t); } }
     for (const t of p.trucks) t.prev = t.status === 'unterwegs' && t.job ? { leg: t.job.leg, done: t.job.legs[t.job.leg].done, start: t.job.start } : null;
@@ -288,6 +301,7 @@ function processDay() {
     weatherHits(p, travelDay);
     dailyEvent(p);          // vor der Fahrt, damit Stau & Co. die heutige Fahrt treffen
     moveTrucks(p, travelDay);
+    smallDecision(p);
   }
 
   if (date.getDate() === 1) { for (const p of G.players) if (!p.bankrupt) monthEnd(p); monthWinner(); }
@@ -521,15 +535,15 @@ const EVENTS = [
       pay(p, 'repairs', cost); t.waitDays += days; t.cond = Math.min(100, t.cond + 15);
       msg(p, `🔧 Motorschaden bei ${t.name}! Abschleppen und Reparatur kosten ${eur(cost)}. Der LKW steht ${days} Tag${days > 1 ? 'e' : ''}. (Tipp: LKW regelmäßig in die Werkstatt bringen.)`, 'bad', { k: 'panne', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
     } },
-  { id: 'stau', w: p => enRoute(p).length * 2, run(p) {
+  { id: 'stau', w: p => enRoute(p).length * 1, run(p) {
       const t = pick(enRoute(p)); t.slow = 0.5;
       msg(p, `🚗🚗🚗 ${t.name} steht im Stau auf der ${hwy()}. Das kostet einen halben Tag.`, 'warn', { k: 'stau', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
     } },
-  { id: 'umleitung', w: p => enRoute(p).length * 0.8, run(p) {
+  { id: 'umleitung', w: p => enRoute(p).length * 0.4, run(p) {
       const t = pick(enRoute(p)); const extra = rint(4, 12) * 10; t.job.legs[t.job.leg].km += extra;
       msg(p, `🚧 Baustelle auf der ${hwy()}: ${t.name} muss eine Umleitung fahren (+${extra} km).`, 'warn', { k: 'umleitung', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
     } },
-  { id: 'blitzer', w: p => enRoute(p).length * 1, run(p) {
+  { id: 'blitzer', w: p => enRoute(p).length * 0.6, run(p) {
       const t = pick(enRoute(p)); const d = driverOf(p, t); const fine = rint(7, 26) * 10; pay(p, 'fines', fine);
       msg(p, `📸 ${d ? d.name : t.name} wurde geblitzt – ${rint(12, 28)} km/h zu schnell. Bußgeld: ${eur(fine)}.`, 'bad', { k: 'blitzer', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
     } },
@@ -540,11 +554,12 @@ const EVENTS = [
     } },
   { id: 'krank', w: p => workingDrivers(p).length * 0.5, run(p) {
       const d = pick(workingDrivers(p)); const t = truckOf(p, d); const days = rint(2, 6);
-      if (t && t.status === 'unterwegs') {
-        const cost = days * 190;
+      if (t && t.status === 'unterwegs' && !(t.temp > 0)) {
+        const cost = days * TEMP_DAY;
+        t.waitDays = Math.max(t.waitDays || 0, 1);   // heute steht er auf dem Rastplatz (auch wenn er sonst heute angekommen wäre)
         p.pending.push({ ev: 'krank', ctx: { did: d.id, tid: t.id, days, cost }, title: '🤒 Fahrer krank',
           text: `${d.name} ist unterwegs krank geworden und fällt ${days} Tage aus. ${t.name} steht mit der Ladung auf einem Rastplatz.`,
-          options: [`Ersatzfahrer schicken (${eur(cost)})`, `Warten, bis ${pron(d).er} gesund ist`], anim: { k: 'krank', d: driverAnim(d) } });
+          options: [`Aushilfe für ${days} Tage holen (${eur(cost)})`, `Warten, bis ${pron(d).er} gesund ist`], anim: { k: 'krank', d: driverAnim(d) } });
       } else { d.absent = days; msg(p, `🤒 ${d.name} ist krank und fällt ${days} Tage aus.`, 'warn', { k: 'krank', d: driverAnim(d) }); }
     } },
   { id: 'urlaub', w: p => idleDrivers(p).length * 0.4, run(p) {
@@ -715,6 +730,35 @@ function strandTruck(p, t) {
 }
 
 const CHOICES = {
+  zuladung(p, c, i) {
+    const t = p.trucks.find(x => x.id === c.tid);
+    if (i !== 0) return '';
+    if (!t || !t.job || !t.job.order) return 'Zu spät – der LKW ist schon angekommen.';
+    t.job.order.pay += c.bonus; t.waitDays = (t.waitDays || 0) + 1; if (t.job.deadline) t.job.deadline += 1;
+    return `${t.name} nimmt die Kiste mit. Bei der Ablieferung gibt es ${eur(c.bonus)} mehr – und einen Tag mehr Zeit.`;
+  },
+  freitag(p, c, i) {
+    const d = p.drivers.find(x => x.id === c.did); if (!d) return '';
+    if (i === 0) { d.absent = Math.max(d.absent, 1); d.mood = clamp(d.mood + 12, 0, 100); return `${d.name} strahlt: „Danke, Chef! Morgen bin ich wieder da.“`; }
+    d.mood = clamp(d.mood - 8, 0, 100); return `${d.name} fährt – aber ein bisschen geknickt.`;
+  },
+  werbung(p, c, i) {
+    if (i !== 0) return '';
+    pay(p, 'office', c.cost); p.rep = clamp(p.rep + c.rep, 0, 100); return `Die Anzeige erscheint morgen. Ihr Ruf steigt um ${c.rep} Punkte.`;
+  },
+  durchsicht(p, c, i) {
+    const t = p.trucks.find(x => x.id === c.tid);
+    if (i !== 0 || !t) return '';
+    if (t.status !== 'frei') return `${t.name} ist schon unterwegs – vielleicht beim nächsten Mal.`;
+    pay(p, 'repairs', c.cost); t.cond = 100; t.status = 'werkstatt'; t.workshop = 1;
+    return `${t.name} ist heute in der Werkstatt und morgen wieder wie neu.`;
+  },
+  eilig(p, c, i) {
+    const t = p.trucks.find(x => x.id === c.tid); if (i !== 0 || !t) return '';
+    const T = TTYPE[t.type], o = makeOrder(c.city, { owner: p.id, bonus: 1.45, cargo: pick(T.cargo), maxCap: T.cap });
+    o.firm = c.firm; o.offerUntil = G.day; G.orders.push(o);
+    return `${c.firm}: ${CARGO[o.cargo].name} von ${CITY[o.from].name} nach ${CITY[o.to].name} für ${eur(o.pay)} – nur heute! Sie finden den Auftrag ganz oben unter „Aufträge“.`;
+  },
   leertank(p, c, i) {
     const t = p.trucks.find(x => x.id === c.tid); if (!t) return '';
     const T = TTYPE[t.type], d = driverOf(p, t);
@@ -796,8 +840,9 @@ const CHOICES = {
   },
   krank(p, c, i) {
     const d = p.drivers.find(x => x.id === c.did), t = p.trucks.find(x => x.id === c.tid);
-    if (i === 0) { pay(p, 'wages', c.cost); if (d) d.absent = c.days; return `Ein Ersatzfahrer fährt ${t ? t.name : 'den LKW'} weiter. Kosten: ${eur(c.cost)}.`; }
-    if (d) d.absent = c.days; if (t) t.waitDays += c.days; return `${t ? t.name : 'Der LKW'} wartet ${c.days} Tage. Hoffentlich wird es nicht zu spät für die Lieferung.`;
+    if (i === 0) { pay(p, 'wages', c.cost); if (d) d.absent = c.days; if (t) t.temp = c.days;
+      return `Eine Aushilfe übernimmt ${t ? t.name : 'den LKW'} ab morgen – und fährt auch neue Aufträge, bis ${d ? d.name : 'der Fahrer'} wieder gesund ist. Kosten: ${eur(c.cost)}.`; }
+    if (d) d.absent = c.days; if (t) t.waitDays += Math.max(0, c.days - 1); return `${t ? t.name : 'Der LKW'} wartet ${c.days} Tage. Hoffentlich wird es nicht zu spät für die Lieferung.`;
   },
   urlaub(p, c, i) {
     const d = p.drivers.find(x => x.id === c.did); if (!d) return '';
@@ -822,6 +867,49 @@ function dailyEvent(p) {
     if (ev) { ev.run(p); p.lastEventDay = G.day; }
   }
 }
+// Spätestens alle 3 Tage eine kleine Entscheidung – auch mit nur einem oder zwei LKWs (nach der Fahrt, wenn die LKWs angekommen sind)
+function smallDecision(p) {
+  if (p.pending.length) p.lastChoiceDay = G.day;
+  else if (G.day - (p.lastChoiceDay || 0) >= 3) {
+    const ev = pickWeighted(SMALL_DECISIONS, e => e.w(p));
+    if (ev && ev.w(p) > 0) { ev.run(p); if (p.pending.length) p.lastChoiceDay = G.day; }
+  }
+}
+// Kleine Entscheidungen fürs Management (Zuladung, freier Tag, Werbung, Werkstatt-Angebot, Eilauftrag)
+const SMALL_DECISIONS = [
+  { id: 'zuladung', w: p => zuladungTrucks(p).length * 1.2, run(p) {
+      const t = pick(zuladungTrucks(p)), bonus = round10(rnd(160, 380)), o = t.job.order;
+      p.pending.push({ ev: 'zuladung', ctx: { tid: t.id, bonus }, title: '📦 Noch etwas mitnehmen?',
+        text: `Ein Kunde an der Strecke fragt, ob ${t.name} auf dem Weg nach ${CITY[o.to].name} noch eine Kiste mitnehmen kann. Das bringt ${eur(bonus)} extra – aber die Fahrt dauert dann einen Tag länger.`,
+        options: [`Ja, mitnehmen (+${eur(bonus)})`, 'Nein, lieber pünktlich'] });
+    } },
+  { id: 'freitag', w: p => freeDayDrivers(p).length * 0.6, run(p) {
+      const d = pick(freeDayDrivers(p)), t = truckOf(p, d), why = pick(['Mein Enkel wird getauft', 'Meine Tochter heiratet', 'Der Monteur kommt wegen der Waschmaschine', 'Mein Kegelverein hat Jubiläum', 'Mein Hund muss zum Tierarzt']);
+      p.pending.push({ ev: 'freitag', ctx: { did: d.id }, title: '🙋 Ein Tag frei?',
+        text: `${d.name} fragt: „Chef, kann ich heute frei haben? ${why}.“ Dann bleibt ${t.name} heute in ${CITY[t.city].name} stehen.`,
+        options: ['Ja, gerne (LKW steht heute)', 'Nein, wir brauchen Sie heute'], anim: { d: driverAnim(d) } });
+    } },
+  { id: 'werbung', w: p => p.cash > 4000 && p.rep < 95 && (G.day - (p.lastAdDay || -99)) > 20 ? 0.7 : 0, run(p) {
+      const cost = round10(rnd(500, 1100)), rep = rint(3, 6); p.lastAdDay = G.day;
+      p.pending.push({ ev: 'werbung', ctx: { cost, rep }, title: '📣 Anzeige im Brummi-Boten?',
+        text: `Die Zeitung bietet Ihnen eine große Anzeige für ${eur(cost)} an. Dann kennen mehr Kunden Ihre Spedition – das verbessert den Ruf (und gute Firmen zahlen mehr).`,
+        options: [`Ja, Anzeige schalten (${eur(cost)})`, 'Nein, zu teuer'] });
+    } },
+  { id: 'durchsicht', w: p => p.trucks.filter(t => t.status === 'frei' && t.cond < 88).length * 0.8, run(p) {
+      const t = pick(p.trucks.filter(t => t.status === 'frei' && t.cond < 88)), cost = Math.max(80, round10(repairCost(t) * 0.55));
+      p.pending.push({ ev: 'durchsicht', ctx: { tid: t.id, cost }, title: '🔧 Werkstatt-Angebot',
+        text: `Die Werkstatt in ${CITY[t.city].name} hat heute Zeit: ${t.name} (Zustand ${Math.round(t.cond)} %) bekommt eine Durchsicht zum halben Preis – ${eur(cost)} statt ${eur(repairCost(t))}. Der LKW steht dafür heute.`,
+        options: [`Ja, durchsehen lassen (${eur(cost)})`, 'Nein, heute wird gefahren'] });
+    } },
+  { id: 'eilig', w: p => p.trucks.filter(t => truckReady(p, t)).length * 0.8, run(p) {
+      const t = pick(p.trucks.filter(t => truckReady(p, t))), T = TTYPE[t.type], firm = pick(CARGO[pick(T.cargo)].firms);
+      p.pending.push({ ev: 'eilig', ctx: { tid: t.id, city: t.city, firm }, title: '☎️ Eiliger Anruf',
+        text: `${firm} ruft an: „Wir haben in ${CITY[t.city].name} eine dringende Ladung – heute noch! Wir zahlen gut.“ ${t.name} steht gerade dort.`,
+        options: ['Angebot ansehen', 'Nein, danke'] });
+    } },
+];
+const zuladungTrucks = p => loadedRoute(p).filter(t => { const l = t.job.legs[t.job.leg]; return l.km - l.done > 60 && !t.waitDays; });
+const freeDayDrivers = p => p.drivers.filter(d => { const t = truckOf(p, d); return t && t.status === 'frei' && !d.leaving && d.absent === 0; });
 
 // ---------- Speichern ----------
 function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(G)); } catch (e) { console.error(e); } }
@@ -1318,6 +1406,18 @@ function wxZoneOnPath(p, t, day) {
   const pts = wxTodayPath(p, t);
   return wxZones(day).find(z => { const c = wxXY(z.city); return pts.some(q => wxDist(q, c) <= z.r); }) || null;
 }
+// Vorschau für einen Auftrag/eine Leerfahrt: Durch welche Wettergebiete führt die Strecke heute bzw. morgen?
+function wxTripRisk(p, t, legs) {
+  const per = TTYPE[t.type].kmDay * driverFactor(driverOf(p, t)), pts = [], out = [];
+  let km0 = 0;
+  for (const leg of legs) { if (!leg.km) continue; const poly = wxRoute(leg); for (let k = 0; k <= 14; k++) pts.push({ km: km0 + leg.km * k / 14, q: wxAt(poly, k / 14) }); km0 += leg.km; }
+  [0, 1].forEach(dd => {
+    const part = pts.filter(s => s.km >= dd * per - 1 && s.km <= (dd + 1) * per + 1);
+    for (const z of wxZones(G.day + dd)) { const c = wxXY(z.city); if (part.some(s => wxDist(s.q, c) <= z.r)) out.push({ z, when: dd ? 'morgen' : 'heute' }); }
+  });
+  return out;
+}
+const wxRiskText = r => r.map(({ z, when }) => `${WX[z.k].icon} ${when} ${WX[z.k].name} bei ${CITY[z.city].name}`).join(' · ');
 // Folgen für einen LKW, der durch das Gebiet fährt
 function wxHit(p, t, z) {
   const W = WX[z.k], where = CITY[z.city].name, an = k => ({ k, t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });

@@ -845,3 +845,4 @@ svg.logo { flex: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); vertical-
 td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3rem; }
 .deco .chip img.mini { object-fit: contain; }
 .deco .chip .mini.none { display: flex; align-items: center; justify-content: center; font-size: 1.6rem; color: #889; }
+.owx { display: block; color: #a4520b; font-weight: 600; margin-top: 2px; }

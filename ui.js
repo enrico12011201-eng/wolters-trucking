@@ -156,6 +156,9 @@ const VIEWS = {
     if (p.cash < 0) todo.push(['bad', '💸', 'Ihr Konto ist im Minus! Nehmen Sie einen Kredit auf oder verkaufen Sie einen LKW.', 'tab', 'bank', 'Zur Bank']);
     const noDrv = p.trucks.filter(t => !driverOf(p, t));
     if (noDrv.length) todo.push(['warn', '👷', noDrv.length === 1 ? `<b>${esc(noDrv[0].name)}</b> hat keinen Fahrer.` : `<b>${noDrv.length} LKWs</b> haben keinen Fahrer: ${noDrv.map(t => esc(t.name)).join(', ')}.`, 'tab', 'fahrer', 'Fahrer suchen']);
+    for (const t of p.trucks) { const d = driverOf(p, t);
+      if (t.status === 'frei' && d && d.absent > 0 && !d.leaving && !(t.temp > 0))
+        todo.push(['warn', d.training ? '🎓' : '🤒', `<b>${esc(t.name)}</b> steht still in ${CITY[t.city].name}: ${esc(d.name)} ${d.training ? 'ist auf Lehrgang' : 'fehlt'} noch ${d.absent} Tag(e).`, 'tempDriver', t.id, `Aushilfe holen (${eur(tempCost(p, t))})`]); }
     if (ready.length) todo.push(['info', '📦', `${ready.length === 1 ? `<b>${esc(ready[0].name)}</b> wartet` : `<b>${ready.length} LKWs</b> warten`} auf einen Auftrag.`, 'tab', 'auftraege', 'Aufträge ansehen']);
     const worn = p.trucks.filter(t => t.cond < 50 || t.tires < 30);
     if (worn.length) todo.push(['warn', '🔧', worn.map(t => `<b>${esc(t.name)}</b> ${t.cond < 50 ? `ist in schlechtem Zustand (${Math.round(t.cond)} %)` : `braucht neue Reifen (${Math.round(t.tires)} %)`}`).join(' · ') + '.', 'tab', 'fuhrpark', 'Zur Garage']);
@@ -244,12 +247,13 @@ const VIEWS = {
       const able = ready.filter(t => truckCanTake(t, o)), fits = able.filter(t => t.city === o.from);
       const types = fittingTypes(o.cargo, o.weight).map(T => T.name).join(', ');
       const pay = payFor(p, o), last = o.offerUntil <= G.day;
+      const risk = fits.length && typeof wxTripRisk === 'function' ? wxTripRisk(p, fits[0], [{ from: o.from, to: o.to, km: o.km }]) : [];
       return `<li class="oitem ${o.special ? 'special' : ''} ${fits.length ? 'fits' : 'nofit'}">
         <div class="onum">${i + 1}.</div>
         <div class="oicon" title="${CARGO[o.cargo].name}">${CARGO_ICON[o.cargo] || '📦'}</div>
         <div class="oroute"><b>${CITY[o.from].name} <span class="arrow">→</span> ${CITY[o.to].name}</b><small>${esc(o.firm)}</small>
           ${o.special ? '<span class="ostamp">Sonderauftrag</span>' : ''}${o.contract ? '<span class="ostamp contract">📋 Rahmenvertrag</span>' : ''}${o.branch ? '<span class="ostamp branch">🏢 Niederlassung</span>' : ''}</div>
-        <div class="ocargo">${CARGO[o.cargo].name}<small>${num(o.weight)} t · ${num(o.km)} km</small></div>
+        <div class="ocargo">${CARGO[o.cargo].name}<small>${num(o.weight)} t · ${num(o.km)} km</small>${risk.length ? `<small class="owx" title="Aus dem Wetterbericht">⚠️ ${esc(wxRiskText(risk))}</small>` : ''}</div>
         <div class="opay"><b>${eur(pay)}</b><small>${num(pay / o.km)} € pro km</small></div>
         <div class="oact"><small class="${last ? 'bad-t' : 'muted'}">${last ? '⏰ nur noch heute' : `gilt bis ${fmtDate(o.offerUntil)}`}</small>
           ${fits.length ? `<button class="good" data-act="takeOrder" data-arg="${o.id}">✔ Annehmen</button><small class="good-t">📍 LKW vor Ort</small>`
@@ -452,7 +456,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
       <button class="small bad" data-act="sell" data-arg="${t.id}">Verkaufen (${eur(truckValue(t))})</button>
     </div>`;
   }
-  const driverLine = d ? `<span class="who clickable" data-act="driverCard" data-arg="${d.id}" title="Fahrerkarte ansehen">${avatarSvg(d, 44)} ${esc(d.name)} ${stars(d.skill)}</span>${d.absent ? ` <span class="tag wait">fehlt ${d.absent} T.</span>` : ''}${d.leaving ? ' <span class="tag stop">kündigt</span>' : ''}`
+  const driverLine = d ? `<span class="who clickable" data-act="driverCard" data-arg="${d.id}" title="Fahrerkarte ansehen">${avatarSvg(d, 44)} ${esc(d.name)} ${stars(d.skill)}</span>${d.absent ? ` <span class="tag wait">fehlt ${d.absent} T.</span>` : ''}${t.temp > 0 ? ` <span class="tag go">🧑‍✈️ Aushilfe noch ${t.temp} T.</span>` : ''}${d.leaving ? ' <span class="tag stop">kündigt</span>' : ''}`
     : `<span class="bad-t">👷 Kein Fahrer!</span> <a href="#" data-act="tab" data-arg="fahrer">Fahrer einstellen/zuteilen</a>`;
   const away = t.status === 'unterwegs', shop = t.status === 'werkstatt';
   const scene = away ? `<div class="bay-free away">🚚<small>Unterwegs nach ${CITY[t.job.legs[t.job.leg].to].name}</small></div>`
@@ -672,6 +676,11 @@ const ACTIONS = {
         buttons: [{ label: 'Ja, Tag beenden', cls: 'primary', act: feierabend }, { label: 'Aufträge ansehen', act: () => ACTIONS.tab('auftraege') }] });
     } else feierabend();
   },
+  tempDriver(arg) {
+    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)), d = t && driverOf(p, t); if (!d || !(d.absent > 0)) return;
+    showModal({ title: '🧑‍✈️ Aushilfe holen?', body: `<p class="big2">Eine Aushilfe fährt <b>${esc(t.name)}</b>, bis ${esc(d.name)} wieder da ist (${d.absent} Tag(e)).</p><p>Kosten: <b>${eur(tempCost(p, t))}</b> (${eur(TEMP_DAY)} pro Tag).</p>`,
+      buttons: [{ label: 'Ja, Aushilfe holen', cls: 'primary', act: () => { if (hireTemp(p, t)) { toast(`Die Aushilfe ist da – ${t.name} kann wieder fahren.`); say('Weiter geht’s!'); } save(); render(); } }, { label: 'Nein, warten' }] });
+  },
   takeOrder(arg) { orderDialog(curP(), G.orders.find(o => o.id === Number(arg))); },
   cityOrders(arg) { UI.orderCity = arg; ACTIONS.tab('auftraege'); },
   refuel(arg) { const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); const c = refuelTruck(p, t); toast(`${t.name} vollgetankt: ${eur(c)}`); render(); sayOne(SAY.refuel); },
@@ -808,10 +817,12 @@ function orderDialog(p, o) {
     const c = (T.tank - t.fuel) * G.diesel * (p.station && t.city === p.hq ? STATION_DISCOUNT : 1);
     return `<button class="small" data-fuel="${t.id}">⛽ Volltanken (${eur(c)})</button>`;
   };
+  const riskCell = (t, legs) => { const r = typeof wxTripRisk === 'function' ? wxTripRisk(p, t, legs) : [];
+    return r.length ? `<br><small class="owx">⚠️ unterwegs: ${esc(wxRiskText(r))}</small>` : '<br><small class="good-t">☀️ freie Fahrt</small>'; };
   const hereRows = here.map(({ t, plan }) => `<tr>
     <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}</small></td>
     <td>${tankCell(t, plan.fuelL)}</td>
-    <td>${fmtDate(plan.arrive)}<br><small class="muted">${plan.days} Tag(e)</small></td>
+    <td>${fmtDate(plan.arrive)}<br><small class="muted">${plan.days} Tag(e)</small>${riskCell(t, [{ from: o.from, to: o.to, km: o.km }])}</td>
     <td class="r">${eur(plan.fuelCost + plan.maut)}<br><small class="muted">Diesel + Maut</small></td>
     <td class="r"><b class="${plan.profit < 0 ? 'bad-t' : 'good-t'}">${eur(plan.profit)}</b></td>
     <td class="obtns">${fuelBtn(t)}<button class="good" data-pick="${t.id}">Losfahren</button></td></tr>`).join('');
@@ -820,14 +831,15 @@ function orderDialog(p, o) {
     return `<tr><td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}</small></td>
       <td>${CITY[t.city].name}<br><small class="muted">${num(km)} km leer</small></td>
       <td>${tankCell(t, km * TTYPE[t.type].cons / 100)}</td>
-      <td>${fmtDate(arr)}${late ? `<br><small class="bad-t">⚠ zu spät – Auftrag gilt nur bis ${fmtDate(o.offerUntil)}</small>` : ''}</td>
+      <td>${fmtDate(arr)}${late ? `<br><small class="bad-t">⚠ zu spät – Auftrag gilt nur bis ${fmtDate(o.offerUntil)}</small>` : ''}${riskCell(t, [{ from: t.city, to: o.from, km }])}</td>
       <td class="obtns">${fuelBtn(t)}<button data-empty="${t.id}">🚚 Leerfahrt nach ${from}</button></td></tr>`;
   }).join('');
   const m = showModal({ title: `📦 Auftrag: ${from} → ${CITY[o.to].name}`, wide: true,
     body: `<p><b>${CARGO[o.cargo].name}</b>, ${num(o.weight)} t, ${num(o.km)} km · Auftraggeber: ${esc(o.firm)} · Bezahlung: <b>${eur(payFor(p, o))}</b></p>
       <p class="muted small">Die Ware wird in <b>${from}</b> abgeholt. Lieferfrist: geplante Ankunft + ${o.slack} Tag(e) Puffer. Angebot gilt bis ${fmtDate(o.offerUntil)}.</p>
       ${here.length ? `<h3>🚚 Ihre LKWs in ${from}</h3><table><thead><tr><th>LKW</th><th>Tank</th><th>Ankunft</th><th class="r">Kosten</th><th class="r">Gewinn ca.*</th><th></th></tr></thead><tbody>${hereRows}</tbody></table>
-        <p class="muted small">* nach Diesel, Maut und anteiligem Fahrerlohn. Getankt wird nur, wenn Sie auf „Volltanken“ klicken!</p>`
+        <p class="muted small">* nach Diesel, Maut und anteiligem Fahrerlohn. Getankt wird nur, wenn Sie auf „Volltanken“ klicken!
+          ⚠️ = laut Wetterbericht droht unterwegs Verspätung oder Schaden – vielleicht lieber einen anderen Auftrag nehmen.</p>`
       : `<p class="ohint">📍 In <b>${from}</b> steht gerade kein passender freier LKW. Schicken Sie erst einen LKW leer dorthin – dann können Sie den Auftrag annehmen, wenn er noch da ist.</p>`}
       ${away.length ? `<h3>${here.length ? 'Oder einen' : 'Einen'} LKW leer nach ${from} schicken</h3>
         <table><thead><tr><th>LKW</th><th>Steht in</th><th>Tank</th><th>Ankunft in ${from}</th><th></th></tr></thead><tbody>${awayRows}</tbody></table>
@@ -856,6 +868,8 @@ function showHelp() {
     <ol class="help">
       <li><b>Ziel:</b> Bauen Sie eine erfolgreiche Spedition auf. Ihr Firmenwert ist Geld + Wert der LKWs − Schulden.</li>
       <li><b>Aufträge:</b> Unter „Aufträge“ suchen Sie eine Ladung aus und klicken auf „Annehmen“. Dann wählen Sie den LKW, der fahren soll. Jeder LKW kann nur bestimmte Waren laden (z. B. braucht Tiefkühlware einen Kühl-LKW).</li>
+      <li><b>Wetter:</b> Steht bei einem Auftrag ein ⚠️ (z. B. „heute Dichter Nebel bei Hannover“), führt die Strecke durch ein Gebiet aus dem Wetterbericht – dort drohen Verspätung und Schäden.</li>
+      <li><b>Fahrer fehlt?</b> Ist ein Fahrer krank, im Urlaub oder auf Lehrgang, können Sie auf der Übersicht eine <b>Aushilfe</b> holen (190 € pro Tag). Dann fährt der LKW weiter.</li>
       <li><b>Tag beenden:</b> Wenn alles erledigt ist, klicken Sie oben rechts auf „Tag beenden“. Dann fahren die LKWs, und am nächsten Morgen erfahren Sie, was passiert ist.</li>
       <li><b>Händler:</b> Neue LKWs kaufen Sie bei Ronny Rabatt. Seine Preise ändern sich jeden Tag. Sie können sofort kaufen oder verhandeln – aber wer zu wenig bietet, wird beschimpft!</li>
       <li><b>Ihre Figur:</b> Links sehen Sie immer Ihre eigene Figur. Sie sagt, was Sie gerade tun. Unter „Figur ändern“ können Sie sie neu gestalten.</li>
