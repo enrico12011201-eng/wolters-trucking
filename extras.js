@@ -218,6 +218,7 @@ function usedSection(p) {
     ${list.length ? `<div class="ugrid">${list.map(u => { const T = TTYPE[u.type];
       return `<div class="ucard">${truckThumb(u.type, 'small', false, dealerLook(p, u.type))}<div><h3>${T.name}</h3>
         <small>${num(u.km)} km · Zustand ${u.cond} % · Reifen ${u.tires} % · TÜV noch ${Math.round((u.tuev || 180) / 30)} Monate</small>
+        ${trailerFor(u.type) ? `<br><span class="tag go">🚛 Anhänger möglich (+${num(trailerFor(u.type).cap)} t)</span>` : ''}
         <div class="uprice"><s>${eur(T.price)}</s> <b>${eur(u.price)}</b></div>
         <small class="ronnysays">Ronny: „${esc(dayPick(['Top gepflegt, nur sonntags gefahren!', 'Rentner-Fahrzeug, kaum bewegt!', 'Der läuft und läuft und läuft!', 'Kleine Macken, großes Herz!', 'Der hat schon die halbe Welt gesehen – und will mehr!'], u.id, 'u'))}“</small>
         <button class="primary" data-act="buyUsed" data-arg="${u.id}" ${p.cash < u.price ? 'disabled' : ''}>Kaufen</button></div></div>`; }).join('')}</div>` : '<p>Gerade keine Gebrauchten da. Am Montag kommen neue.</p>'}</div>`;

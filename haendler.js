@@ -143,6 +143,13 @@ function ronnyMeter(p) {
 }
 
 // ---------- Händler-Seite (statt „LKW kaufen“) ----------
+// Kann dieser LKW-Typ einen Anhänger bekommen?
+function trailerHint(T) {
+  const A = trailerFor(T.id);
+  if (!A) return '<div class="trhint no">🚫 Kein Anhänger möglich</div>';
+  return `<div class="trhint">🚛 <b>Anhänger möglich!</b> ${A.name}: Nutzlast ${num(T.cap)} t → <b>${num(Math.round((T.cap + A.cap) * 10) / 10)} t</b>
+    <br><small>mieten ${eur(A.rentDay)} am Tag oder kaufen für ${eur(A.price)} – später im Fuhrpark</small></div>`;
+}
 function dealerView(p) {
   const st = dealerState(p), s = ronnySym(p), f = ronnyFactor(p), mood = ronnyMood(p, st);
   const cards = TRUCK_TYPES.map(T => {
@@ -163,6 +170,7 @@ function dealerView(p) {
         <tr><td>Verbrauch</td><td class="r">${T.cons} l / 100 km</td></tr>
         <tr><td>Feste Kosten im Monat</td><td class="r">${eur(T.fix + T.ins)}</td></tr>
       </table>
+      ${trailerHint(T)}
       <p><small>Fährt: ${T.cargo.map(c => CARGO[c].name).join(', ')}</small>${T.heavy ? '<br><small class="muted">Sonntags Fahrverbot</small>' : ''}</p>
       <div class="row"><button class="primary" data-act="dealBuy" data-arg="${T.id}" ${ok ? '' : 'disabled'}>Sofort kaufen</button>
         <button data-act="dealNeg" data-arg="${T.id}" ${st.anger >= maxAnger(p) ? 'disabled title="Ronny ist heute beleidigt"' : ''}>🎲 Verhandeln</button></div>

@@ -944,3 +944,6 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 .osec { font-size: 1.35rem; margin: 1rem 0 .4rem; color: #1f3a5a; }
 .ohere { background: #eef7ee; border: 2px solid #8bc48f; border-radius: 12px; padding: .2rem .8rem .6rem; margin-bottom: 1rem; }
 .ohere-city h3 { margin: .6rem 0 .3rem; font-size: 1.2rem; }
+/* Händler: Anhänger-Hinweis */
+.trhint { background: #e6f4ea; border: 2px solid #5fa86a; border-radius: 10px; padding: .45rem .7rem; margin: .5rem 0; color: #1e4d26; }
+.trhint.no { background: #f1f3f5; border-color: #cfd5dc; color: #6b7682; }

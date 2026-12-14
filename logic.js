@@ -223,7 +223,7 @@ function newGame(cfg) {
     // Startausrüstung: der kleinste LKW – und der Chef fährt selbst
     const t = makeTruck(p, 'tr', pc.hq);
     p.drivers.push(makeBoss(p, t.id));
-    msg(p, `Willkommen bei Ihrer neuen Spedition in ${CITY[pc.hq].name}! Sie fangen klein an: mit einem ${TTYPE.tr.name} (${t.name}) – und Sie sitzen selbst am Steuer (1 Stern). Mit einem Lehrgang werden Sie besser. Die Büromiete hier: ${eur(rentAt(pc.hq))} im Monat.`, 'good');
+    msg(p, `Willkommen bei Ihrer neuen Spedition in ${CITY[pc.hq].name}! Sie fangen klein an: mit einem ${TTYPE.tr.name} (${t.name}) – und Sie sitzen selbst am Steuer (1 Stern). Mit einem Lehrgang werden Sie besser. Büromiete: ${eur(rentAt(pc.hq))} im Monat.`, 'good');
     msg(p, 'Tipp: Unter „Aufträge“ finden Sie Ladungen. Annehmen kann nur ein LKW, der in der Abholstadt steht – sonst erst eine Leerfahrt dorthin. Vor jeder Fahrt volltanken! Dann oben auf „Tag beenden“ klicken.');
     G.players.push(p);
   });
