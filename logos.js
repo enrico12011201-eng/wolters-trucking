@@ -156,7 +156,7 @@ const tAnim = (p, t) => ({ pc: truckLook(p, t).paint, lg: logoOf(p), lc: logoCol
 const logoOf = p => (typeof p.logo === 'number' ? p.logo : p.id * 3 % 30);
 
 // Logo-Baukasten: Farbe, Form, Zeichenfarbe, Rand und Zeichen – mit großer Vorschau
-function openLogoPicker(current, color, title, onPick) {
+function openLogoPicker(current, color, title, onPick, okLabel = '✔ Übernehmen') {
   const P = logoParts(current); let col = color;
   const code = () => logoCode(P);
   const chip = (attr, v, on, inner, label) => `<button class="lchip ${on ? 'on' : ''}" ${attr}="${v}" title="${label}">${inner}<small>${label}</small></button>`;
@@ -170,7 +170,7 @@ function openLogoPicker(current, color, title, onPick) {
     <p class="lpstep"><b>… oder ein Buchstabe:</b></p><div class="logogrid letters">${grid(LETTER_START, LOGOS.length)}</div></div></div>`;
   const back = showModal({ title, wide: true, body: '<div class="lpbody"></div>',
     buttons: [{ label: '🎲 Zufall', keepOpen: true, act: () => { Object.assign(P, logoParts(randomLogo())); col = pick(PAINTS)[1]; draw(); } },
-      { label: '✔ Übernehmen', cls: 'primary', act: () => onPick(code(), col) }, { label: 'Abbrechen' }] });
+      { label: okLabel, cls: 'primary', act: () => onPick(code(), col) }, { label: 'Abbrechen' }] });
   const root = back.querySelector('.lpbody');
   function draw() { const o = root.querySelector('.lpopts'), st = o ? o.scrollTop : 0; root.innerHTML = body(); root.querySelector('.lpopts').scrollTop = st; }
   root.addEventListener('click', e => {

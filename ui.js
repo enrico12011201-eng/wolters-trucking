@@ -149,6 +149,7 @@ function render() {
     <div class="hstat"><small>Kontostand</small><b class="${p.cash < 0 ? 'neg' : ''}">${eur(p.cash)}</b></div>
     <div class="hstat"><small>Diesel</small><b>${G.diesel.toFixed(2).replace('.', ',')} €/l</b></div>
     <div class="spacer"></div>
+    <button class="hdr small savenow" data-act="saveNow" title="Spiel jetzt speichern">💾 Speichern</button>
     <button class="hdr small undo" data-act="undo" disabled>↩️ Rückgängig</button>
     <button class="hdr small" data-act="font" data-arg="-1" title="Schrift kleiner">A−</button>
     <button class="hdr small" data-act="font" data-arg="1" title="Schrift größer">A+</button>
@@ -798,11 +799,15 @@ const ACTIONS = {
       <label>Name der Firma<input id="ceName" maxlength="28" value="${esc(companyOf(p))}"></label></div>
       <p class="small muted">Das Logo steht auch auf allen Ihren LKWs.</p>`,
       buttons: [{ label: 'Speichern', cls: 'primary', act: b => { p.company = b.querySelector('#ceName').value.trim() || companyOf(p); p.logo = logo; p.logoColor = lc; save(); render(); say('Schickes neues Firmenschild!'); } }, { label: 'Abbrechen' }] });
-    m.querySelector('#ceLogo').onclick = () => openLogoPicker(logo, lc, '🏷️ Logo aussuchen', (n, c) => { logo = n; lc = c; m.querySelector('#ceLogo').innerHTML = `${logoSvg(n, c, 96)}<small>Logo & Farbe ändern</small>`; });
+    m.querySelector('#ceLogo').onclick = () => openLogoPicker(logo, lc, '🏷️ Logo aussuchen', (n, c) => {
+      logo = n; lc = c; p.logo = n; p.logoColor = c; save(); render();
+      m.querySelector('#ceLogo').innerHTML = `${logoSvg(n, c, 96)}<small>Logo & Farbe ändern</small>`; toast('💾 Neues Logo gespeichert!');
+    }, '💾 Speichern');
   },
   repaint(arg) { const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (t) choosePaint(p, t, false); },
   setupRandom(arg) { readSetup(); const i = Number(arg), S = UI.setup; randomStartPlayer(S, i, S.companies.filter((c, j) => j !== i)); renderSetup(); },
   setupLook(arg) { readSetup(); const i = Number(arg), S = UI.setup; openCreator(S.looks[i], S.names[i], L => { S.looks[i] = L; renderSetup(); }); },
+  saveNow() { save(); toast('💾 Gespeichert! Sie können jederzeit aufhören und später weiterspielen.'); },
   saveFile() {
     const blob = new Blob([JSON.stringify(G)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
