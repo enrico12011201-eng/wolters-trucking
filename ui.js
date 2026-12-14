@@ -363,7 +363,7 @@ const VIEWS = {
       </div></div>${typeof expansionCard === 'function' ? expansionCard(p) : ''}`;
   },
 
-  kaufen(p) { return dealerView(p) + (typeof usedSection === 'function' ? usedSection(p) : ''); },
+  kaufen(p) { return dealerView(p) + (typeof usedSection === 'function' ? usedSection(p) : '') + rivalTrucks(p); },
 
   fahrer(p) {
     const truckOptions = d => {
@@ -501,6 +501,18 @@ function truckIcon(T) {
   return { tr: '🚐', p75: '🛻', k18: '🚚', kue18: '🧊', sz: '🚛', kuesz: '❄️', tank: '🛢️', tief: '🏗️' }[T.id] || '🚚';
 }
 
+// TÜV-Anzeige
+function tuevTag(t) {
+  if (t.tuev == null) return '';
+  const left = tuevLeft(t);
+  return left < 0 ? '<span class="tag stop">⚠️ TÜV abgelaufen!</span>'
+    : left <= 30 ? `<span class="tag wait">🔍 TÜV läuft ab: ${tuevDate(t.tuev)}</span>` : `<span class="tag go">🔍 TÜV bis ${tuevDate(t.tuev)}</span>`;
+}
+function tuevPlak(t) {
+  if (t.tuev == null) return '';
+  const d = dateOf(t.tuev), ok = tuevOk(t);
+  return `<span class="tuevplak ${ok ? '' : 'off'}" title="${ok ? `TÜV gültig bis ${tuevDate(t.tuev)}` : 'TÜV abgelaufen'}"><b>${String(d.getMonth() + 1).padStart(2, '0')}</b><small>${String(d.getFullYear()).slice(2)}</small></span>`;
+}
 function truckCard(p, t, idx = p.trucks.indexOf(t)) {
   const T = TTYPE[t.type], d = driverOf(p, t), mate = coDriverOf(p, t), A = trailerFor(t.type), S = truckSpec(t);
   let status = '', actions = '';
@@ -527,12 +539,14 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
       ${defectList(t).length ? `<button class="small primary" data-act="fixDefects" data-arg="${t.id}">🔧 Nur Defekte reparieren (${eur(defectCost(t))}${t.defect.motor ? ', 1 Tag' : ''})</button>` : ''}
       ${t.alarm ? '' : `<button class="small" data-act="alarm" data-arg="${t.id}">🚨 Alarmanlage einbauen (${eur(ALARM_PRICE)})</button>`}
       <button class="small" data-act="tires" data-arg="${t.id}" ${t.tires > 90 ? 'disabled' : ''}>🛞 Neue Reifen (${eur(T.tires)})</button>
+      <button class="small ${tuevLeft(t) <= 30 ? 'primary' : ''}" data-act="tuev" data-arg="${t.id}">🔍 TÜV machen (${eur(tuevCost(t))})</button>
       ${A ? `<button class="small" data-act="trailer" data-arg="${t.id}">🚛 ${t.trailer ? 'Anhänger abgeben' : 'Anhänger mieten/kaufen'}</button>` : ''}
     </div>
     <div class="row actions">
       <select id="move${t.id}">${cityOpts('', '<option value="">Leerfahrt nach …</option>')}</select>
       <button class="small" data-act="move" data-arg="${t.id}" ${truckReady(p, t) ? '' : 'disabled'}>Losfahren</button>
       <button class="small bad" data-act="sell" data-arg="${t.id}">Verkaufen (${eur(truckValue(t))})</button>
+      ${activePlayers().length > 1 ? `<button class="small" data-act="offerTruck" data-arg="${t.id}" ${tradeOpen(t) ? 'disabled title="Angebot läuft schon"' : ''}>🤝 Mitspieler anbieten</button>` : ''}
     </div>`;
   }
   const driverLine = d ? `<span class="who clickable" data-act="driverCard" data-arg="${d.id}" title="Fahrerkarte ansehen">${avatarSvg(d, 44)} ${esc(d.name)} ${stars(d.skill)}</span>${d.absent ? ` <span class="tag wait">fehlt ${d.absent} T.</span>` : ''}${t.temp > 0 ? ` <span class="tag go">🧑‍✈️ Aushilfe noch ${t.temp} T.</span>` : ''}${d.leaving ? ' <span class="tag stop">kündigt</span>' : ''}`
@@ -541,7 +555,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
   const scene = away ? `<div class="bay-free away">🚚<small>Unterwegs nach ${CITY[t.job.legs[t.job.leg].to].name}</small></div>`
     : `<div class="bay-truck ${shop ? 'lift' : ''}">${truckThumb(t.type, 'big', true, truckLook(p, t))}</div>${shop ? '<div class="bay-shop">🔧 In der Werkstatt</div>' : `<div class="bay-loc">📍 steht in ${CITY[t.city].name}</div>`}`;
   return `<div class="bay ${away ? 'is-away' : ''} ${shop ? 'is-shop' : ''}">
-    <div class="bay-scene"><div class="bay-wall"><span class="bay-plate">${esc(t.name)}</span></div><div class="bay-floor"><span class="bay-num">${String(idx + 1).padStart(2, '0')}</span></div>${scene}</div>
+    <div class="bay-scene"><div class="bay-wall"><span class="bay-plate">${esc(t.name)}</span>${tuevPlak(t)}</div><div class="bay-floor"><span class="bay-num">${String(idx + 1).padStart(2, '0')}</span></div>${scene}</div>
     <div class="bay-panel">
       <div class="bp-head"><div><h3>${esc(t.name)} <button class="link small" data-act="rename" data-arg="${t.id}" title="Umbenennen">✏️</button></h3>
         <span class="muted">${T.name}${t.trailer ? ' + Anhänger' : ''} · ${T.klasse} · ${num(S.cap)} t Nutzlast · ${num(Math.round(t.km))} km gefahren</span></div>
@@ -550,6 +564,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
       ${defectList(t).length || t.alarm ? `<p class="deflist">${defectList(t).map(k => `<span class="tag stop">${DEFECTS[k].icon} ${DEFECTS[k].name}</span>`).join(' ')}${t.alarm ? ' <span class="tag go">🚨 Alarmanlage</span>' : ''}</p>` : ''}
       <p>${driverLine}${mate ? `<br><span class="who clickable" data-act="driverCard" data-arg="${mate.id}" title="Fahrerkarte ansehen">${avatarSvg(mate, 44)} ${esc(mate.name)} ${stars(mate.skill)}</span> ${teamOn(p, t) ? `<span class="tag go">👥 zu zweit: +${Math.round((TEAM_FACTOR - 1) * 100)} % am Tag</span>` : '<span class="tag wait">Beifahrer fehlt</span>'}` : ''}</p>
       ${t.trailer || t.ad ? `<p class="deflist">${t.trailer ? `<span class="tag go">🚛 ${A.name} (${t.trailer.owned ? 'gekauft' : `gemietet, ${eur(A.rentDay)}/Tag`}) · Nutzlast ${num(S.cap)} t</span> ` : ''}${t.ad ? `<span class="tag ad">📢 Werbung für ${esc(t.ad.firm)}: +${eur(t.ad.monthly)}/Monat bis ${fmtDate(t.ad.until)}</span>` : ''}</p>` : ''}
+      <p class="deflist">${tuevTag(t)}${t.km > 250000 ? ' <span class="tag wait">🧓 viele Kilometer – öfter Pannen</span>' : ''}</p>
       <div class="gauges">${bar(t.fuel / T.tank * 100, `⛽ Tank (${Math.round(t.fuel)} l)`)}${bar(t.cond, '🔧 Zustand')}${bar(t.tires, '🛞 Reifen')}</div>
       ${actions}
     </div>
@@ -927,7 +942,7 @@ function orderDialog(p, o) {
   };
   const fuelBtn = t => TTYPE[t.type].tank - t.fuel < 1 ? '' : `<div class="ofuel">${fuelButtons(p, t, f => `data-fuel="${t.id}" data-frac="${f}"`)}</div>`;
   const hereRows = here.map(({ t, plan }) => `<tr>
-    <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}${t.trailer ? ' + Anhänger' : ''}${teamOn(p, t) ? ' · 👥 zu zweit' : ''}</small></td>
+    <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}${t.trailer ? ' + Anhänger' : ''}${teamOn(p, t) ? ' · 👥 zu zweit' : ''}</small>${tuevOk(t) ? '' : '<br><small class="bad-t">⚠️ ohne TÜV – Polizei!</small>'}</td>
     <td>${tankCell(t, plan.fuelL)}</td>
     <td>${fmtDate(plan.arrive)}<br><small class="muted">${plan.days} Tag(e)</small>${o.timed ? (plan.arrive > o.due ? '<br><small class="bad-t">⚠ zu spät – Strafe!</small>' : '<br><small class="good-t">✔ pünktlich</small>') : ''}</td>
     <td class="r">${eur(plan.fuelCost + plan.maut)}<br><small class="muted">Diesel + Maut</small></td>
@@ -992,6 +1007,9 @@ function showHelp() {
       <li><b>Anhänger:</b> Kleintransporter, 7,5-Tonner und 18-Tonner können im Fuhrpark einen Anhänger mieten oder kaufen. Dann passen größere Ladungen drauf – das bringt mehr Geld. Dafür wird der LKW etwas langsamer und braucht mehr Diesel.</li>
       <li><b>Firmensitz & Miete:</b> Die Büromiete ist in jeder Stadt anders. Im Fuhrpark unter „Firma ausbauen“ können Sie umziehen. Manchmal bietet eine Stadt auch von selbst einen günstigen Umzug an.</li>
       <li><b>Werbung auf LKWs:</b> Haben Sie einen guten Ruf, fragen Firmen, ob sie auf Ihren LKWs Werbung machen dürfen. Das bringt jeden Monat Geld – je besser der Ruf, desto mehr.</li>
+      <li><b>🔍 TÜV:</b> Jeder LKW braucht eine gültige TÜV-Plakette. Sie hält ein Jahr; das Erneuern kostet Geld (im Fuhrpark). Ist der Zustand unter 60 %, kann der Prüfer ablehnen – vorher in die Werkstatt! Wer ohne TÜV fährt, riskiert eine Polizeikontrolle: Bußgeld, und der LKW wird für ein paar Tage aus dem Verkehr gezogen.</li>
+      <li><b>🧓 Kilometerstand:</b> Je mehr Kilometer ein LKW gefahren ist, desto öfter gibt es Pannen und Defekte. Alte LKWs lieber rechtzeitig verkaufen.</li>
+      <li><b>🤝 Handel unter Spielern:</b> Bei mehreren Spielern können Sie im Fuhrpark einen LKW einem Mitspieler anbieten – oder beim Händler unter „LKWs Ihrer Mitspieler“ ein Kaufangebot machen. Der andere entscheidet, wenn er dran ist.</li>
       <li><b>⏱️ Zeitaufträge:</b> Selten gibt es Aufträge mit fester, knapper Frist. Sie zahlen viel mehr als normale Aufträge und gelten nur am selben Tag. Kommt die Ware zu spät, zahlt die Firma nichts – und Sie müssen die Hälfte des Lohns als Strafe zahlen.</li>
       <li><b>Bank:</b> Kredite helfen beim Kauf neuer LKWs. Die Versicherung schützt vor teuren Unfällen und Diebstahl.</li>
       <li><b>Kosten:</b> Diesel und Maut zahlen Sie beim Fahren. Löhne, Versicherung, Steuern und Büro werden am Monatsanfang abgebucht.</li>

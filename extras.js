@@ -124,6 +124,7 @@ function calendarEntries(p, days = 21) {
       if (t.job.deadline !== null) add(t.job.deadline, '⏰', `Lieferfrist für ${t.name}`, eta > t.job.deadline ? 'bad' : '');
     }
     if (t.status === 'werkstatt') add(G.day + t.workshop, '🔧', `${t.name} kommt aus der Werkstatt`);
+    if (t.tuev != null) add(t.tuev, '🔍', `TÜV von ${t.name} läuft ab`, 'bad');
   }
   for (const d of p.drivers) if (d.absent > 0) add(G.day + d.absent, d.training ? '🎓' : '👷', `${d.name} ist wieder da${d.training ? ' (Lehrgang fertig)' : ''}`);
   for (const l of G.p2p || []) if (l.state === 'active') {
@@ -179,6 +180,36 @@ function expansionCard(p) {
   </div></div>`;
 }
 
+// ---------- LKWs der Mitspieler (Kaufanfrage) ----------
+function rivalTrucks(p) {
+  const others = activePlayers().filter(q => q !== p && q.trucks.length);
+  if (!others.length) return '';
+  return `<div class="card used"><h2>🤝 LKWs Ihrer Mitspieler</h2>
+    <p class="small muted">Machen Sie ein Kaufangebot. Der Besitzer entscheidet, wenn er dran ist. Achtung: Viele Kilometer bedeuten öfter Pannen!</p>
+    ${others.map(q => `<h3>${esc(q.name)} <small class="muted">– ${esc(companyOf(q))}</small></h3><div class="ugrid">${q.trucks.map(t => `<div class="ucard">${truckThumb(t.type, 'small', false, truckLook(q, t))}<div>
+        <h3>${esc(t.name)} <small class="muted">${TTYPE[t.type].name}</small></h3>
+        <small>${num(Math.round(t.km))} km · Zustand ${Math.round(t.cond)} % · steht in ${CITY[t.city].name}</small><br>${tuevTag(t)}
+        <div class="uprice"><small class="muted">Händlerwert</small> <b>${eur(truckValue(t))}</b></div>
+        <button class="primary" data-act="bidTruck" data-arg="${q.id}:${t.id}" ${tradeOpen(t) ? 'disabled' : ''}>${tradeOpen(t) ? 'Angebot läuft' : '🤝 Kaufangebot machen'}</button></div></div>`).join('')}</div>`).join('')}</div>`;
+}
+function tradeModal(p, t, kind, other) {
+  const v = truckValue(t), others = activePlayers().filter(q => q !== p);
+  const m = showModal({ title: kind === 'sell' ? `🤝 ${esc(t.name)} einem Mitspieler anbieten` : `🤝 Kaufangebot für ${esc(t.name)}`,
+    body: `<div class="trpic">${truckThumb(t.type, 'big', false, truckLook(kind === 'sell' ? p : other, t))}</div>
+      <p>${esc(truckFacts(t))}. Händlerwert: <b>${eur(v)}</b>.</p>
+      ${kind === 'sell' ? `<label>An wen?<br><select id="trTo" style="font-size:1.2rem">${others.map(q => `<option value="${q.id}">${esc(q.name)} – ${esc(companyOf(q))}</option>`).join('')}</select></label>` : `<p>Besitzer: <b>${esc(other.name)}</b> (${esc(companyOf(other))})</p>`}
+      <p><label>Preis in €<br><input id="trPrice" type="number" min="100" step="100" value="${Math.round(v / 100) * 100}" style="font-size:1.3rem;width:12rem"></label></p>
+      <p class="small muted">${kind === 'sell' ? 'Der Mitspieler entscheidet, wenn er dran ist. Bis dahin können Sie mit dem LKW weiterfahren – verkauft wird nur, wenn er dann frei ist.' : 'Das Geld wird erst abgebucht, wenn der Besitzer zustimmt und der LKW frei ist.'}</p>`,
+    buttons: [{ label: '🤝 Angebot schicken', cls: 'primary', keepOpen: true, act: b => {
+      const price = Math.round(Number(b.querySelector('#trPrice').value) || 0);
+      const to = kind === 'sell' ? pById(Number(b.querySelector('#trTo').value)) : other;
+      if (price < 100) { toast('Bitte einen Preis eingeben.'); return; }
+      if (kind === 'buy' && p.cash < price) { toast('So viel Geld haben Sie nicht.'); return; }
+      b.remove(); offerTrade(p, to, t, price, kind); save(); render(); toast(`Angebot an ${to.name} geschickt.`); say('Mal sehen, was der sagt!');
+    } }, { label: 'Abbrechen' }] });
+  return m;
+}
+
 // ---------- Gebrauchte bei Ronny ----------
 function usedSection(p) {
   const list = G.used || [];
@@ -186,13 +217,37 @@ function usedSection(p) {
     <p class="small muted">Günstig! Aber Ronny sagt nicht alles: Manche Gebrauchte haben einen versteckten Mangel …</p>
     ${list.length ? `<div class="ugrid">${list.map(u => { const T = TTYPE[u.type];
       return `<div class="ucard">${truckThumb(u.type, 'small', false, dealerLook(p, u.type))}<div><h3>${T.name}</h3>
-        <small>${num(u.km)} km · Zustand ${u.cond} % · Reifen ${u.tires} %</small>
+        <small>${num(u.km)} km · Zustand ${u.cond} % · Reifen ${u.tires} % · TÜV noch ${Math.round((u.tuev || 180) / 30)} Monate</small>
         <div class="uprice"><s>${eur(T.price)}</s> <b>${eur(u.price)}</b></div>
         <small class="ronnysays">Ronny: „${esc(dayPick(['Top gepflegt, nur sonntags gefahren!', 'Rentner-Fahrzeug, kaum bewegt!', 'Der läuft und läuft und läuft!', 'Kleine Macken, großes Herz!', 'Der hat schon die halbe Welt gesehen – und will mehr!'], u.id, 'u'))}“</small>
         <button class="primary" data-act="buyUsed" data-arg="${u.id}" ${p.cash < u.price ? 'disabled' : ''}>Kaufen</button></div></div>`; }).join('')}</div>` : '<p>Gerade keine Gebrauchten da. Am Montag kommen neue.</p>'}</div>`;
 }
 
 Object.assign(ACTIONS, {
+  tuev(arg) {
+    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (!t || t.status !== 'frei') return;
+    const c = tuevCost(t), risky = t.cond < TUEV_MIN_COND || (t.defect && t.defect.licht) || t.tires < 15;
+    showModal({ title: `🔍 ${esc(t.name)} zum TÜV`, body: `<p class="big2">Die Prüfung kostet <b>${eur(c)}</b>. Danach gilt die Plakette ein Jahr.</p>
+      <p>${tuevTag(t)} · Zustand <b>${Math.round(t.cond)} %</b> · Reifen ${Math.round(t.tires)} %</p>
+      ${risky ? `<p class="bad-t">⚠️ Achtung: ${t.cond < TUEV_MIN_COND ? `Der Zustand ist unter ${TUEV_MIN_COND} %` : t.tires < 15 ? 'Die Reifen sind abgefahren' : 'Ein Scheinwerfer ist kaputt'} – der Prüfer lehnt dann wahrscheinlich ab. Besser vorher in die Werkstatt!</p>` : '<p class="good-t">Der LKW ist gut in Schuss – das sollte klappen.</p>'}`,
+      buttons: [{ label: `🔍 Zum TÜV (${eur(c)})`, cls: 'primary', act: () => {
+        const r = doTuev(p, t); save(); render();
+        if (!r) return;
+        const film = scenesOn() && SCENES.tuev ? '<div class="scenebox"></div>' : '';
+        const play = m => { if (film) playScene(m.querySelector('.scenebox'), tAn(p, t, 'tuev', { ok: r.ok })); };
+        if (r.ok) { play(showModal({ title: '✅ TÜV bestanden!', wide: !!film, body: `${film}<div class="center">${tuevPlak(t)}</div><p class="big2">${esc(t.name)} hat eine neue Plakette – gültig bis <b>${tuevDate(t.tuev)}</b>.</p>`, buttons: [{ label: 'Prima!', cls: 'primary' }] })); say('Plakette drauf, weiter geht’s!'); }
+        else { play(showModal({ title: '❌ TÜV nicht bestanden', wide: !!film, body: `${film}<p class="big2">${esc(r.reason)}</p><p>Lassen Sie ${esc(t.name)} in der Werkstatt reparieren und versuchen Sie es dann noch einmal. Die Prüfgebühr von ${eur(r.cost)} ist weg.</p>`, buttons: [{ label: 'Schade', cls: 'primary' }] })); say('So ein Mist!'); }
+      } }, { label: 'Abbrechen' }] });
+  },
+  offerTruck(arg) {
+    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (!t || tradeOpen(t)) return;
+    tradeModal(p, t, 'sell');
+  },
+  bidTruck(arg) {
+    const [qid, tid] = String(arg).split(':').map(Number), p = curP(), q = pById(qid), t = q && q.trucks.find(x => x.id === tid);
+    if (!t || tradeOpen(t)) return;
+    tradeModal(p, t, 'buy', q);
+  },
   moveHq() {
     const p = curP(), city = document.getElementById('hqCity').value; if (!city) return;
     const diff = rentAt(city) - rentOf(p);

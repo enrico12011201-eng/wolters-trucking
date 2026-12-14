@@ -933,3 +933,10 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 .ostamp.timed { color: #fff; background: #d9480f; border-color: #d9480f; text-transform: none; }
 .oitem.timed { box-shadow: inset 6px 0 0 #d9480f; background: #fff4ec; }
 .otimed { background: #fff4ec; border: 2px solid #d9480f; border-radius: 10px; padding: .6rem .8rem; }
+/* TÜV-Plakette an der Garagenwand */
+.tuevplak { position: absolute; left: 50%; margin-left: -21px; top: 22px; width: 42px; height: 42px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff59d, #f2c200 70%); border: 3px solid #8a6d00; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; color: #3d2f00; box-shadow: 0 2px 5px rgba(0,0,0,.35); z-index: 2; }
+.tuevplak b { font-size: .95rem; } .tuevplak small { font-size: .7rem; font-weight: 700; }
+.tuevplak.off { background: radial-gradient(circle at 35% 30%, #ffcdd2, #e53935 70%); border-color: #8e0000; color: #fff; }
+.tuevplak.off::after { content: '✕'; position: absolute; font-size: 2.2rem; color: rgba(0,0,0,.45); }
+.modal .center .tuevplak { position: relative; left: auto; top: auto; width: 80px; height: 80px; margin: 0 auto .6rem; }
+.modal .center .tuevplak b { font-size: 1.7rem; } .modal .center .tuevplak small { font-size: 1.1rem; }

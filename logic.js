@@ -199,7 +199,7 @@ function makeDriver() {
 function makeTruck(p, typeId, city) {
   const T = TTYPE[typeId];
   const t = { id: nextId(), type: typeId, name: `LKW ${++p.truckCounter}`, city, status: 'frei', job: null,
-    fuel: T.tank, cond: 100, tires: 100, km: 0, waitDays: 0, slow: 0, workshop: 0, paint: p.paint || (typeof ART !== 'undefined' && ART[typeId] ? ART[typeId].paint : null) || null };
+    fuel: T.tank, cond: 100, tires: 100, km: 0, waitDays: 0, slow: 0, workshop: 0, tuev: G.day + TUEV_DAYS, paint: p.paint || (typeof ART !== 'undefined' && ART[typeId] ? ART[typeId].paint : null) || null };
   p.trucks.push(t);
   return t;
 }
@@ -425,6 +425,7 @@ function processDay() {
     familyExtras(p);
     contractDay(p);
     lemonCheck(p);
+    tuevDay(p);
     weatherHits(p, travelDay);
     defectDay(p, travelDay);
     dailyEvent(p);          // vor der Fahrt, damit Stau & Co. die heutige Fahrt treffen
@@ -475,7 +476,7 @@ function moveTrucks(p, travelDay) {
       t.fuel = Math.max(0, t.fuel - need);
       pay(p, 'maut', step * T.maut * G.mautFactor);
       const heat = (heatOn() ? 1.6 : 1) * wearFactor(d);
-      t.cond = Math.max(0, t.cond - step / 1500 * heat);
+      t.cond = Math.max(0, t.cond - step / 1500 * heat * (1 + t.km / 600000));
       t.tires = Math.max(0, t.tires - step / 1000 * heat);
       t.km += step; leg.done += step; km -= step;
       for (const x of driversOf(p, t)) if (x.absent === 0) x.km = (x.km || 0) + step;
@@ -646,7 +647,7 @@ function defectDay(p, day) {
       if (chance(0.07)) { const fine = rint(4, 9) * 10; pay(p, 'fines', fine); msg(p, `👮 Die Polizei hat ${t.name} angehalten: Ein Scheinwerfer ist kaputt! Bußgeld ${eur(fine)}. (In der Werkstatt reparieren lassen!)`, 'bad', tAn(p, t, 'licht')); }
     }
     // neuer Defekt – sehr selten, bei schlechtem Zustand etwas öfter
-    if (!chance(0.0025 + (100 - t.cond) / 100 * 0.006)) continue;
+    if (!chance((0.0025 + (100 - t.cond) / 100 * 0.006) * kmWear(t))) continue;
     const k = pickWeighted(['motor', 'fenster', 'klima', 'licht'].filter(x => !D[x]), x => ({ motor: 3, fenster: 2.5, klima: 2.5, licht: 2 })[x]);
     if (!k) continue;
     if (k === 'motor' && chance(0.4)) { severeMotor(p, t); continue; }
@@ -769,8 +770,8 @@ const EVENTS = [
       const cost = round10(T.tires * rnd(0.15, 0.3)); pay(p, 'repairs', cost); t.slow = 0.4; t.tires = Math.min(100, t.tires + 10);
       msg(p, `🛞 Reifenpanne bei ${t.name}! Ein Reifen musste am Straßenrand gewechselt werden: ${eur(cost)}. Der LKW verliert etwas Zeit.${t.tires < 30 ? ' Die Reifen sind stark abgefahren – bald neue kaufen!' : ''}`, 'bad', { k: 'reifen', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
     } },
-  { id: 'panne', w: p => enRoute(p).reduce((s, t) => s + (t.cond < 65 ? (65 - t.cond) / 10 : 0), 0), run(p) {
-      const t = pickWeighted(enRoute(p), t => t.cond < 65 ? 65 - t.cond : 0); const T = TTYPE[t.type];
+  { id: 'panne', w: p => enRoute(p).reduce((s, t) => s + (t.cond < 65 ? (65 - t.cond) / 10 : 0) * kmWear(t) + oldAge(t) * 0.25, 0), run(p) {
+      const t = pickWeighted(enRoute(p), t => (t.cond < 65 ? 65 - t.cond : 0) * kmWear(t) + oldAge(t) * 2.5); const T = TTYPE[t.type];
       const cost = round10(T.price * rnd(0.01, 0.035)); const days = rint(1, 2);
       pay(p, 'repairs', cost); t.waitDays += days; t.cond = Math.min(100, t.cond + 15);
       msg(p, `🔧 Motorschaden bei ${t.name}! Abschleppen und Reparatur kosten ${eur(cost)}. Der LKW steht ${days} Tag${days > 1 ? 'e' : ''}. (Tipp: LKW regelmäßig in die Werkstatt bringen.)`, 'bad', { k: 'panne', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
@@ -857,7 +858,7 @@ const EVENTS = [
       const amount = round10(500 + Math.max(0, p.cash) * rnd(0.01, 0.04)); pay(p, 'other', amount);
       msg(p, `🧾 Steuerprüfung: Das Finanzamt verlangt eine Nachzahlung von ${eur(amount)}.`, 'bad', meAnim(p, 'steuer', { bubble: 'So eine Nachzahlung?!' }));
     } },
-  { id: 'tuev', w: p => p.trucks.length * 0.15, run(p) {
+  { id: 'tuev', w: () => 0, run(p) {   // abgelöst: TÜV macht man jetzt selbst im Fuhrpark (doTuev)
       const t = pick(p.trucks); const T = TTYPE[t.type]; let cost = rint(16, 32) * 10;
       let text = `🔍 ${t.name} war bei der Hauptuntersuchung (TÜV): ${eur(cost)}.`;
       const bad = t.cond < 45;
@@ -991,6 +992,17 @@ function strandTruck(p, t) {
 }
 
 const CHOICES = {
+  handel(p, c, i) {
+    const other = pById(c.from), sell = c.kind === 'sell', seller = sell ? other : p, buyer = sell ? p : other;
+    const t = seller && seller.trucks.find(x => x.id === c.tid);
+    if (!other) return 'Die andere Firma gibt es nicht mehr.';
+    if (i !== 0) { msg(other, `🤝 ${p.name} hat ${sell ? 'Ihr Angebot' : 'Ihre Kaufanfrage'} für ${t ? t.name : 'den LKW'} abgelehnt.`, 'warn'); return sell ? 'Sie haben das Angebot abgelehnt.' : 'Sie behalten Ihren LKW.'; }
+    const why = tradeProblem(seller, buyer, t, c.price);
+    if (why) { msg(other, `🤝 Der LKW-Handel mit ${p.name} hat nicht geklappt: ${why}`, 'warn'); return `Das geht leider nicht: ${why}`; }
+    const r = transferTruck(seller, buyer, t, c.price);
+    msg(other, sell ? `🤝 ${p.name} hat ${r.old} für ${eur(c.price)} gekauft – das Geld ist da!` : `🤝 ${p.name} hat zugestimmt: ${t.name} gehört jetzt Ihnen (${eur(c.price)}). Er steht in ${CITY[t.city].name}.`, 'good');
+    return sell ? `Abgemacht! ${t.name} gehört jetzt Ihnen und steht in ${CITY[t.city].name}.${r.d ? ` ${r.d.name} fährt ihn.` : ' Er braucht noch einen Fahrer.'}` : `Abgemacht! ${eur(c.price)} sind auf Ihrem Konto.`;
+  },
   sponsor(p, c, i) {
     const t = p.trucks.find(x => x.id === c.tid);
     if (i !== 0) return `Sie lehnen ab. ${c.firm} fragt vielleicht ein anderes Mal wieder.`;
@@ -1261,6 +1273,7 @@ function migrate() {
   if (!G.p2p) G.p2p = [];
   for (const p of G.players) { p.awards = p.awards || {}; p.contracts = p.contracts || []; for (const t of p.trucks) if (t.fullStart === undefined) t.fullStart = true; }
   if (!G.used) weeklyExtras();
+  for (const p of G.players) for (const t of p.trucks) if (t.tuev == null) t.tuev = G.day + rint(2, 11) * 30;   // TÜV neu: Restlaufzeit verteilen
   wxEnsure();
   for (const p of G.players) { if (p.spouse === undefined) p.spouse = makeSpouse(); if (p.cashPrev === undefined) p.cashPrev = p.cash; }
   for (const p of G.players) { if (p.valPrev === undefined) p.valPrev = companyValue(p); }
@@ -1617,7 +1630,7 @@ function weeklyExtras() {
   G.used = [];
   for (let i = 0; i < 3; i++) {
     const T = pick(TRUCK_TYPES), km = rint(15, 65) * 10000, cond = rint(45, 85);
-    G.used.push({ id: nextId(), type: T.id, km, cond, tires: rint(30, 90), lemon: chance(0.3),
+    G.used.push({ id: nextId(), type: T.id, km, cond, tires: rint(30, 90), lemon: chance(0.3), tuev: rint(1, 11) * 30,
       price: round10(T.price * Math.max(0.3, 0.8 - km / 1500000) * (0.55 + 0.4 * cond / 100) / 10) * 10 });
   }
 }
@@ -1625,12 +1638,93 @@ function buyUsed(p, u) {
   if (p.cash < u.price) return null;
   pay(p, 'trucks', u.price);
   const t = makeTruck(p, u.type, p.hq);
-  Object.assign(t, { km: u.km, cond: u.cond, tires: u.tires, lemon: u.lemon, used: true });
+  Object.assign(t, { km: u.km, cond: u.cond, tires: u.tires, lemon: u.lemon, used: true, tuev: G.day + (u.tuev || 180) });
   G.used = (G.used || []).filter(x => x !== u);
   const d = p.drivers.find(x => !x.truckId && !x.leaving); if (d) d.truckId = t.id;
   logNow(p, `Gebrauchten ${TTYPE[t.type].name} bei Ronny gekauft: ${t.name} für ${eur(u.price)} (${num(u.km)} km).${d ? ` Fahrer: ${d.name}.` : ''}`, 'good');
   return t;
 }
+// ---------- TÜV (Hauptuntersuchung) ----------
+// Gilt ein Jahr. Kostet Geld; bei schlechtem Zustand (unter 60 %) kann der Prüfer ablehnen.
+// Ohne gültige Plakette: Polizei kann den LKW anhalten und vorerst aus dem Verkehr ziehen.
+const TUEV_DAYS = 365, TUEV_MIN_COND = 60, TUEV_POLICE = 0.05;
+const tuevCost = t => round10(60 + TTYPE[t.type].price * 0.0015);
+const tuevLeft = t => (t.tuev ?? 1e9) - G.day;
+const tuevOk = t => tuevLeft(t) >= 0;
+const tuevDate = day => { const d = dateOf(day); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`; };
+// Viele Kilometer = mehr Pannen und Defekte (300.000 km: doppelt so oft)
+const kmWear = t => 1 + (t.km || 0) / 300000;
+const oldAge = t => Math.max(0, (t.km || 0) - 200000) / 100000;
+function doTuev(p, t) {
+  if (!t || t.status !== 'frei') return null;
+  const cost = tuevCost(t); pay(p, 'repairs', cost);
+  let reason = null;
+  if (t.defect && t.defect.licht) reason = 'Ein Scheinwerfer ist kaputt.';
+  else if (t.cond < TUEV_MIN_COND && chance(0.5 + (TUEV_MIN_COND - t.cond) / 80)) reason = `Der Zustand ist zu schlecht (nur ${Math.round(t.cond)} %).`;
+  else if (t.tires < 15) reason = 'Die Reifen sind abgefahren.';
+  if (reason) {
+    logNow(p, `🔍 ${t.name} ist beim TÜV durchgefallen (${eur(cost)}): ${reason}`, 'bad');
+    return { ok: false, reason, cost };
+  }
+  t.tuev = G.day + TUEV_DAYS; t.tuevWarn = null;
+  logNow(p, `🔍 ${t.name} hat den TÜV bestanden (${eur(cost)}). Neue Plakette bis ${tuevDate(t.tuev)}.`, 'good');
+  return { ok: true, cost };
+}
+function tuevDay(p) {
+  for (const t of p.trucks) {
+    if (t.tuev == null) continue;
+    const left = tuevLeft(t);
+    if (left === 14 && t.tuevWarn !== 14) { t.tuevWarn = 14; msg(p, `🔍 Der TÜV von ${t.name} läuft in 14 Tagen ab (${tuevDate(t.tuev)}). Rechtzeitig erneuern: im Fuhrpark, wenn der LKW frei ist (${eur(tuevCost(t))}).`, 'warn'); }
+    if (left === -1 && t.tuevWarn !== -1) { t.tuevWarn = -1; msg(p, `⚠️ Der TÜV von ${t.name} ist abgelaufen! Ohne Plakette kann die Polizei den LKW anhalten und aus dem Verkehr ziehen.`, 'bad'); }
+    if (left < 0 && t.status === 'unterwegs' && !t.waitDays && chance(TUEV_POLICE)) policeTuev(p, t);
+  }
+}
+function policeTuev(p, t) {
+  const fine = rint(8, 20) * 10, days = rint(2, 3), cost = round10(tuevCost(t) * 1.5);
+  const fix = t.cond < TUEV_MIN_COND ? round10(TTYPE[t.type].price * 0.0012 * (75 - t.cond)) : 0;
+  pay(p, 'fines', fine); pay(p, 'repairs', cost + fix);
+  t.waitDays = (t.waitDays || 0) + days; t.tuev = G.day + TUEV_DAYS; t.tuevWarn = null;
+  if (fix) t.cond = 75;
+  if (t.defect) t.defect.licht = 0;
+  p.rep = clamp(p.rep - 3, 0, 100);
+  msg(p, `👮 Polizeikontrolle: ${t.name} fährt ohne gültige TÜV-Plakette! Bußgeld ${eur(fine)}. Der LKW wird vorerst aus dem Verkehr gezogen und steht ${days} Tage – für die Nachprüfung zahlen Sie ${eur(cost)}${fix ? ` und ${eur(fix)} für nötige Reparaturen` : ''}.`, 'bad', tAn(p, t, 'kontrolle'));
+}
+
+// ---------- Handel zwischen Spielern (LKW kaufen/verkaufen) ----------
+const tradeOpen = t => G.players.some(q => q.pending.some(e => e.ev === 'handel' && e.ctx.tid === t.id));
+function tradeProblem(seller, buyer, t, price) {
+  if (!t || !seller.trucks.includes(t)) return 'Den LKW gibt es nicht mehr.';
+  if (t.status !== 'frei') return `${t.name} ist gerade unterwegs oder in der Werkstatt.`;
+  if (buyer.bankrupt || seller.bankrupt) return 'Eine der Firmen ist pleite.';
+  if (buyer.cash < price) return `${buyer.name} hat nicht genug Geld.`;
+  return null;
+}
+function truckFacts(t) {
+  return `${TTYPE[t.type].name}, ${num(Math.round(t.km))} km, Zustand ${Math.round(t.cond)} %, ${tuevOk(t) ? `TÜV bis ${tuevDate(t.tuev)}` : 'TÜV abgelaufen'}${t.trailer && t.trailer.owned ? ', mit Anhänger' : ''}`;
+}
+// kind 'sell': from verkauft an to · kind 'buy': from möchte von to kaufen
+function offerTrade(from, to, t, price, kind) {
+  const sell = kind === 'sell';
+  to.pending.push({ ev: 'handel', ctx: { kind, from: from.id, tid: t.id, price }, title: sell ? '🤝 LKW-Angebot von ' + from.name : '🤝 Kaufanfrage von ' + from.name,
+    text: sell ? `${from.name} (${companyOf(from)}) bietet Ihnen ${t.name} an: ${truckFacts(t)}. Der LKW steht in ${CITY[t.city].name}. Preis: ${eur(price)}.`
+      : `${from.name} (${companyOf(from)}) möchte Ihren ${t.name} kaufen (${truckFacts(t)}) und bietet ${eur(price)}. Beim Händler bekämen Sie ${eur(truckValue(t))}.`,
+    options: sell ? [`Ja, kaufen (${eur(price)})`, 'Nein, danke'] : [`Ja, verkaufen (${eur(price)})`, 'Nein, behalten'] });
+  logNow(from, sell ? `🤝 Sie haben ${to.name} ${t.name} für ${eur(price)} angeboten.` : `🤝 Sie haben ${to.name} ${eur(price)} für ${t.name} geboten.`);
+}
+function transferTruck(seller, buyer, t, price) {
+  pay(buyer, 'trucks', price); earn(seller, price, 'sales');
+  for (const d of seller.drivers) if (d.truckId === t.id) d.truckId = null;
+  if (t.trailer && !t.trailer.owned) t.trailer = null;
+  t.ad = null; t.temp = 0; t.hold = null;
+  seller.trucks = seller.trucks.filter(x => x !== t);
+  const old = t.name; t.name = `LKW ${++buyer.truckCounter}`;
+  buyer.trucks.push(t);
+  const d = buyer.drivers.find(x => !x.truckId && !x.leaving); if (d) d.truckId = t.id;
+  logNow(seller, `🤝 ${old} an ${buyer.name} verkauft für ${eur(price)}.`, 'good');
+  logNow(buyer, `🤝 ${t.name} (${TTYPE[t.type].name}) von ${seller.name} gekauft für ${eur(price)}.${d ? ` Fahrer: ${d.name}.` : ''}`, 'good');
+  return { old, d };
+}
+
 function lemonCheck(p) { // „Gurken“ von Ronny gehen irgendwann kaputt
   for (const t of p.trucks) if (t.lemon && t.status === 'unterwegs' && chance(0.06)) {
     const cost = round10(TTYPE[t.type].price * rnd(0.04, 0.08)); t.lemon = false;
