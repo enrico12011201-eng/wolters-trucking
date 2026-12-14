@@ -332,6 +332,7 @@ function mapSvg(p) {
     ${LAKES.map(sp => `<polygon points="${projPts(sp)}" class="lake"/>`).join('')}
     ${rivers}${riverNames}
     <g class="autobahn">${roads}</g><g class="autobahn2">${roads}</g>
+    ${typeof wxMapLayer === 'function' ? wxMapLayer(k) : ''}
     ${routes}${shields}${cities}${flags}${trucks}<g class="labels">${cityLabels}</g>
     <g transform="translate(${cx},${cy})" class="compass"><circle r="22"/><path d="M0 -18 L5 0 L0 18 L-5 0Z"/><path d="M0 -18 L5 0 L-5 0Z" class="n"/><text y="-25" text-anchor="middle">N</text></g>
     <g transform="translate(${sx},${sy})" class="scalebar"><rect width="${scale100 / 2}" height="6" fill="#333"/><rect x="${scale100 / 2}" width="${scale100 / 2}" height="6" fill="#fff" stroke="#333"/><text y="-5">0</text><text x="${scale100}" y="-5" text-anchor="end">100 km</text></g>
@@ -343,6 +344,7 @@ function mapControls() {
   return `<div class="mapctl"><button class="small" data-act="mapZoom" data-arg="1.6" title="Näher heran">＋ näher</button>
     <button class="small" data-act="mapZoom" data-arg="0.625" title="Weiter weg">－ weiter weg</button>
     <button class="small ghost" data-act="mapZoom" data-arg="0">Ganz Deutschland</button>
+    ${typeof wxMapButtons === 'function' ? wxMapButtons() : ''}
     <span class="muted small">Mausrad = zoomen · Ziehen = verschieben</span></div>`;
 }
 function mapRedraw() {

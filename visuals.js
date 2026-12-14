@@ -38,6 +38,7 @@ function truckFrameSvg(tid, f, look) {
   if (a.paint) s += `<image href="${IMG_BASE}${tid}_paint.png" ${pos} filter="url(#${paintFilter(look && look.paint || a.paint)})"/>`;
   const q = a.logo && a.logo[f];
   if (q && look && look.logo != null) s += `<g transform="${quadMatrix(q)}" opacity=".95">${logoInner(look.logo, look.lc)}</g>`;
+  if (look && look.deco && typeof decoSvg === 'function') s += decoSvg(a, f, look.deco);
   return s + '</svg>';
 }
 // Seitenansicht als SVG (für kleine Fortschrittsbalken)
@@ -46,12 +47,13 @@ function sideSvg(tid, look, w, ml) {
   let s = `<svg viewBox="0 0 ${sd.w} ${sd.h}" style="width:${w}px;height:${h}px;margin-left:-${ml}px;display:block;flex:none"><image href="${IMG_BASE}${tid}_side.png" width="${sd.w}" height="${sd.h}"/>`;
   if (a.paint) s += `<image href="${IMG_BASE}${tid}_side_paint.png" width="${sd.w}" height="${sd.h}" filter="url(#${paintFilter(look.paint)})"/>`;
   if (sd.logo && look.logo != null) s += `<g transform="${quadMatrix(sd.logo)}">${logoInner(look.logo, look.lc)}</g>`;
+  if (look.deco && typeof decoSideSvg === 'function') s += decoSideSvg(a, look.deco);
   return s + '</svg>';
 }
 function truckThumb(tid, cls = '', clickable = true, look = null) {
   const a = ART[tid];
   if (!a) return `<span class="ticon">🚚</span>`;
-  const arg = look ? `${tid}|${look.paint}|${look.logo ?? ''}|${look.lc}` : tid;
+  const arg = look ? `${tid}|${look.paint}|${look.logo ?? ''}|${look.lc}|${look.deco && typeof decoCode === 'function' ? decoCode(look.deco) : ''}` : tid;
   return `<div class="tthumb ${cls}" ${clickable ? `data-act="view360" data-arg="${arg}" title="Zum Drehen anklicken"` : ''}>${truckFrameSvg(tid, a.thumb, look)}${clickable ? '<span class="t360">360°</span>' : ''}</div>`;
 }
 function open360(tid, look) {

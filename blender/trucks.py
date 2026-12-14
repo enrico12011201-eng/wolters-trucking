@@ -66,6 +66,7 @@ def M(key):
 PARTS = []
 PAINT = {'default': '#e8772e'}   # Lack: ein gemeinsames, helles Material, das im Spiel eingefärbt wird
 LOGO_AREAS = []                  # (x-Mitte, z-Mitte, Größe, halbe Breite) – Logo auf beiden Seiten
+CAB = {}                         # Ankerpunkte für LKW-Schmuck (Mütze, Scheinwerfer-Augen, Grill, Scheibe)
 def paint_mat(default):
     PAINT['default'] = default
     return mat('paint', '#c4c9ce', 0.15, 0.3)
@@ -135,6 +136,9 @@ def mudguard(x, r, w, z=None):
 def cab(xf, color, accent, length=2.3, width=2.5, zbot=1.05, ztop=3.7, deflector=True):
     w = width / 2
     cm = paint_mat(color)
+    zl = zbot + 0.24
+    CAB.update(hat=(xf - length / 2, 0, ztop + (0.45 if deflector else 0.02)), l1=(xf + 0.07, 0.98, zl), l2=(xf + 0.07, -0.98, zl),
+               gr=(xf + 0.06, 0, zbot + 0.68), ws=(xf + 0.05, 0, ztop - 0.95), mir=(xf - 0.17, w + 0.3, ztop - 0.75))
     am = mat('acc_' + accent, accent, 0.1, 0.4)
     box(xf - length, xf, -w, w, zbot, ztop, cm, 0.14)
     box(xf - 0.03, xf + 0.035, -w + 0.16, w - 0.16, ztop - 1.25, ztop - 0.22, M('glass'), 0.03)   # Frontscheibe
@@ -179,6 +183,7 @@ def trailer_frame(x0, x1, zt=1.35):
 # ---------------------------------------------------------------- LKW-Typen
 def build_tr():
     white = paint_mat('#eef1f4'); stripe = mat('acc_#e8772e', '#e8772e', 0.1, 0.4)
+    CAB.update(hat=(1.0, 0, 2.57), l1=(3.0, 0.72, 1.15), l2=(3.0, -0.72, 1.15), gr=(3.0, 0, 0.95), ws=(2.3, 0, 1.75), mir=(1.52, 1.25, 1.9))
     logo_area(-1.0, 1.9, 0.95, 1.0)
     box(-2.95, 1.75, -1.0, 1.0, 0.45, 2.55, white, 0.22)
     box(1.45, 2.95, -0.98, 0.98, 0.45, 1.5, white, 0.24)
@@ -361,7 +366,7 @@ def look_at(obj, target):
     obj.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
 
 def build(tid):
-    PARTS.clear(); WHEELS.clear(); LOGO_AREAS.clear()
+    PARTS.clear(); WHEELS.clear(); LOGO_AREAS.clear(); CAB.clear()
     BUILDERS[tid]()
     root = bpy.data.objects.new('LKW_' + tid, None)
     bpy.context.scene.collection.objects.link(root)
@@ -683,6 +688,41 @@ def render_title():
     sc.render.filepath = os.path.join(OUT, 'title.jpg')
     bpy.ops.render.render(write_still=True)
 
+# Nur Ankerpunkte für den LKW-Schmuck berechnen (ohne zu rendern): pro Drehbild
+#  h = [x, y, Pixel pro Meter] der Dachmitte, e = Scheinwerfer, g = Grill, w = Scheibe (nur wenn die Front zur Kamera zeigt)
+def deco_type(tid):
+    from bpy_extras.object_utils import world_to_camera_view
+    from mathutils import Vector
+    sc = setup()
+    root, xmin, xmax = build(tid)
+    length = xmax - xmin
+    root.location.x = -(xmin + xmax) / 2
+    sc.render.resolution_x, sc.render.resolution_y = FW, FH
+    cam = make_cam(sc, ortho=False)
+    cam.data.type = 'PERSP'; cam.data.lens = 50
+    dist = 1.75 * length + 1.5
+    el = math.radians(17)
+    cam.location = (0, -dist * math.cos(el), dist * math.sin(el) + 1.6)
+    look_at(cam, (0, 0, 1.7))
+    def px(M, p):
+        v = world_to_camera_view(sc, cam, M @ Vector(p))
+        return [round(v.x * FW, 1), round((1 - v.y) * FH, 1)]
+    frames = []
+    for i in range(FRAMES):
+        root.rotation_euler.z = 2 * math.pi * i / FRAMES
+        bpy.context.view_layer.update()
+        M = root.matrix_world
+        hp = px(M, CAB['hat']); up = px(M, (CAB['hat'][0], CAB['hat'][1], CAB['hat'][2] + 1))
+        fr = {'h': hp + [round(math.hypot(up[0] - hp[0], up[1] - hp[1]), 1)]}
+        c = M @ Vector(CAB['gr']); nrm = (M.to_3x3() @ Vector((1, 0, 0))).normalized()
+        facing = nrm.dot((cam.location - c).normalized())
+        if facing > 0.15:
+            fr['e'] = [px(M, CAB['l1']), px(M, CAB['l2'])]; fr['g'] = px(M, CAB['gr']); fr['w'] = px(M, CAB['ws'])
+        frames.append(fr)
+    off = root.location.x
+    side = [round(SIDE_W / 2 + (CAB['hat'][0] + off) * PXM, 1), round(SIDE_H / 2 + (SIDE_CZ - CAB['hat'][2]) * PXM, 1), PXM]
+    return frames, side
+
 manifest_path = os.path.join(OUT, 'manifest.json')
 manifest = json.load(open(manifest_path)) if os.path.exists(manifest_path) else {}
 types = ONLY or list(BUILDERS)
@@ -692,6 +732,11 @@ for tid in [t for t in types if t in BUILDERS]:
 if not ONLY or 'wheel' in ONLY: render_wheel()
 if not ONLY or 'hero' in ONLY: render_hero()
 if 'title' in ONLY: render_title()
+if 'deco' in ONLY:
+    for tid in BUILDERS:
+        if tid not in manifest: continue
+        manifest[tid]['deco'], manifest[tid]['side']['hat'] = deco_type(tid)
+        print('SCHMUCK', tid, flush=True)
 json.dump(manifest, open(manifest_path, 'w'), indent=1)
 with open(os.path.join(OUT, 'manifest.js'), 'w', encoding='utf-8') as f:
     f.write('// automatisch erzeugt von blender/trucks.py\nconst TRUCK_ART = ' + json.dumps(manifest) + ';\n')

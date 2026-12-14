@@ -134,6 +134,7 @@ function newGame(cfg) {
   for (let i = 0; i < 6; i++) G.driverPool.push(makeDriver());
   refreshOrders();
   weeklyExtras();
+  wxEnsure();
   save();
 }
 
@@ -257,6 +258,7 @@ function processDay() {
   globalEvents(date);
   holidayDay(date);
   if (date.getDay() === 1 || !G.used) weeklyExtras();
+  wxEnsure();
 
   for (const p of G.players) {
     if (p.bankrupt) continue;
@@ -271,6 +273,7 @@ function processDay() {
     familyExtras(p);
     contractDay(p);
     lemonCheck(p);
+    weatherHits(p, travelDay);
     dailyEvent(p);          // vor der Fahrt, damit Stau & Co. die heutige Fahrt treffen
     moveTrucks(p, travelDay);
   }
@@ -791,6 +794,7 @@ function migrate() {
   if (!G.p2p) G.p2p = [];
   for (const p of G.players) { p.awards = p.awards || {}; p.contracts = p.contracts || []; }
   if (!G.used) weeklyExtras();
+  wxEnsure();
   for (const p of G.players) { if (p.spouse === undefined) p.spouse = makeSpouse(); if (p.cashPrev === undefined) p.cashPrev = p.cash; }
   for (const p of G.players) { if (p.valPrev === undefined) p.valPrev = companyValue(p); }
 }
@@ -1204,5 +1208,125 @@ function disguiseDay(p) {
       text: K.reveal(d), options: ['Egal – fährt ja gut! Darf bleiben', `Das geht zu weit – Tschüss, ${d.name}`] });
     const wer = { katze: 'eine Katze', alien: 'ein Außerirdischer', hund: 'ein Hund', waschbaer: 'ein Waschbär' }[d.disguise];
     for (const q of activePlayers()) if (q !== p) msg(q, `📰 Unglaublich: Bei ${p.company || p.name} fährt ${wer} LKW!`, 'info');
+  }
+}
+
+// =====================================================================
+//  Wetter & Verkehr: Vorhersage für heute und morgen (steht in der Zeitung
+//  und auf der Karte). Wer seine LKWs trotzdem durch ein Unwetter schickt,
+//  muss mit Folgen rechnen. Abhilfe: einen Tag Pause machen oder andere Aufträge.
+// =====================================================================
+const WX = {
+  regen:     { icon: '🌧️', name: 'Starkregen', kurz: 'den Starkregen',               m: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], w: 3 },
+  gewitter:  { icon: '⛈️', name: 'Unwetter mit Hagel', kurz: 'das Unwetter',       m: [4, 5, 6, 7, 8], w: 2 },
+  baustelle: { icon: '🚧', name: 'Vollsperrung & Baustelle', kurz: 'die Vollsperrung', m: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], w: 2 },
+  ferien:    { icon: '🚗', name: 'Ferien-Stau', kurz: 'den Ferien-Stau',              m: [6, 7, 11], w: 3 },
+  nebel:     { icon: '🌫️', name: 'Dichter Nebel', kurz: 'den Nebel',            m: [9, 10, 11, 0, 1], w: 2 },
+  glaette:   { icon: '🧊', name: 'Frost und Glatteis', kurz: 'das Glatteis',       m: [10, 11, 0, 1, 2], w: 3 },
+  schnee:    { icon: '❄️', name: 'Starker Schneefall', kurz: 'den Schneefall',       m: [11, 0, 1], w: 2 },
+  sturm:     { icon: '💨', name: 'Sturmböen', kurz: 'den Sturm',                m: [9, 10, 11, 0, 1, 2], w: 1.5 },
+};
+const WX_HIT = 0.85;     // so wahrscheinlich passiert etwas, wenn ein LKW durch das Gebiet fährt
+const wxXY = id => [CITY[id].lon * 71.4, CITY[id].lat * 111.2];
+const wxDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function makeWx(day) {
+  const mon = dateOf(day).getMonth(), kinds = Object.keys(WX).filter(k => WX[k].m.includes(mon));
+  const n = pickWeighted([0, 1, 2, 3], x => [15, 35, 35, 15][x]), zones = [];
+  for (let i = 0; i < n; i++) {
+    const k = pickWeighted(kinds, x => WX[x].w);
+    const free = CITIES.filter(c => !zones.some(z => wxDist(wxXY(z.city), wxXY(c.id)) < 220));
+    if (!free.length) break;
+    zones.push({ k, city: pick(free).id, r: rint(6, 10) * 10 });
+  }
+  return zones;
+}
+function wxEnsure() {
+  G.wx = G.wx || {};
+  for (const d of [G.day, G.day + 1]) if (!G.wx[d]) G.wx[d] = makeWx(d);
+  for (const k of Object.keys(G.wx)) if (Number(k) < G.day - 1) delete G.wx[k];
+}
+const wxZones = day => (G.wx && G.wx[day]) || [];
+// Strecke, die ein LKW heute fährt, als Punkte (km-Koordinaten)
+function wxRoute(leg) {
+  const ids = typeof abRoute === 'function' ? abRoute(leg.from, leg.to) : [leg.from, leg.to];
+  return ids.map(wxXY);
+}
+function wxAt(poly, f) {
+  const seg = []; let tot = 0;
+  for (let i = 1; i < poly.length; i++) { const l = wxDist(poly[i - 1], poly[i]); seg.push(l); tot += l; }
+  let want = clamp(f, 0, 1) * tot;
+  for (let i = 0; i < seg.length; i++) {
+    if (want <= seg[i] || i === seg.length - 1) { const g = seg[i] ? clamp(want / seg[i], 0, 1) : 0; return [poly[i][0] + (poly[i + 1][0] - poly[i][0]) * g, poly[i][1] + (poly[i + 1][1] - poly[i][1]) * g]; }
+    want -= seg[i];
+  }
+  return poly[0];
+}
+function wxTodayPath(p, t) {
+  const T = TTYPE[t.type], pts = [];
+  let left = T.kmDay * driverFactor(driverOf(p, t)), li = t.job.leg, done = t.job.legs[li].done;
+  while (left > 0 && li < t.job.legs.length) {
+    const leg = t.job.legs[li], poly = wxRoute(leg), step = Math.min(left, leg.km - done);
+    const f0 = done / leg.km, f1 = (done + step) / leg.km;
+    for (let k = 0; k <= 10; k++) pts.push(wxAt(poly, f0 + (f1 - f0) * k / 10));
+    left -= step; li++; done = 0;
+  }
+  return pts;
+}
+function wxZoneOnPath(p, t, day) {
+  if (!t.job) return null;
+  const pts = wxTodayPath(p, t);
+  return wxZones(day).find(z => { const c = wxXY(z.city); return pts.some(q => wxDist(q, c) <= z.r); }) || null;
+}
+// Folgen für einen LKW, der durch das Gebiet fährt
+function wxHit(p, t, z) {
+  const W = WX[z.k], where = CITY[z.city].name, an = k => ({ k, t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
+  const cost = (a, b) => { const c = round10(rnd(a, b)); pay(p, 'repairs', c); return c; };
+  const tip = ' (Stand im Wetterbericht der Zeitung.)';
+  let text, type = 'warn', anim = null;
+  switch (z.k) {
+    case 'regen':
+      t.slow = Math.max(t.slow || 0, 0.4);
+      if (chance(0.25)) { const c = cost(300, 800); t.cond = Math.max(0, t.cond - 6); text = `🌧️ Aquaplaning bei ${where}! ${t.name} ist bei Starkregen ins Rutschen gekommen und hat die Leitplanke gestreift. Reparatur: ${eur(c)}.`; type = 'bad'; anim = an('unfall'); }
+      else text = `🌧️ Starkregen bei ${where}: ${t.name} musste ganz langsam fahren und hat viel Zeit verloren.`;
+      break;
+    case 'gewitter': {
+      t.slow = Math.max(t.slow || 0, 0.3); const c = cost(400, 1200); t.cond = Math.max(0, t.cond - 5);
+      text = `⛈️ Hagelsturm bei ${where}! ${t.name} hat Dellen im Dach und eine kaputte Scheibe. Reparatur: ${eur(c)}.`; type = 'bad'; break; }
+    case 'baustelle':
+      t.slow = Math.max(t.slow || 0, 0.6); text = `🚧 Vollsperrung bei ${where}: ${t.name} stand stundenlang im Stau.`; anim = an('stau'); break;
+    case 'ferien':
+      t.slow = Math.max(t.slow || 0, 0.6); text = `🚗 Ferien-Stau rund um ${where}: ${t.name} kam nur im Schritttempo voran.`; anim = an('stau'); break;
+    case 'nebel':
+      t.slow = Math.max(t.slow || 0, 0.45);
+      if (chance(0.15)) { const c = cost(500, 1500); text = `🌫️ Im dichten Nebel bei ${where} gab es einen Auffahrunfall. ${t.name} ist beschädigt: ${eur(c)}.`; type = 'bad'; anim = an('unfall'); }
+      else text = `🌫️ Dichter Nebel bei ${where}: ${t.name} musste kriechen und hat viel Zeit verloren.`;
+      break;
+    case 'glaette':
+      if (chance(0.45)) { const c = cost(600, 1500); t.cond = Math.max(0, t.cond - 10); t.waitDays = Math.max(t.waitDays || 0, 1);
+        text = `🧊 Glatteis bei ${where}! ${t.name} ist in den Graben gerutscht und musste abgeschleppt werden: ${eur(c)}. Der LKW steht einen Tag.`; type = 'bad'; }
+      else { t.slow = Math.max(t.slow || 0, 0.5); text = `🧊 Spiegelglatte Straßen bei ${where}: ${t.name} kam nur langsam voran.`; }
+      anim = an('winter'); break;
+    case 'schnee':
+      if (chance(0.35)) { t.waitDays = Math.max(t.waitDays || 0, 1); text = `❄️ Schneechaos bei ${where}! ${t.name} steckt fest und kommt erst morgen weiter.`; type = 'bad'; }
+      else { t.slow = Math.max(t.slow || 0, 0.6); text = `❄️ Starker Schneefall bei ${where}: ${t.name} kam kaum voran.`; }
+      anim = an('winter'); break;
+    case 'sturm':
+      t.slow = Math.max(t.slow || 0, 0.4);
+      if (['sz', 'tr', 'p75'].includes(t.type) && chance(0.35)) { const c = cost(300, 700); text = `🌬️ Sturmböen bei ${where} haben die Plane von ${t.name} zerrissen. Neue Plane: ${eur(c)}.`; type = 'bad'; }
+      else if (t.job) { const extra = rint(4, 9) * 10; t.job.legs[t.job.leg].km += extra; text = `🌬️ Sturm bei ${where}: Eine Brücke war für LKWs gesperrt, ${t.name} musste einen Umweg fahren (+${extra} km).`; anim = an('umleitung'); }
+      break;
+  }
+  if (text) msg(p, text + tip, type, anim);
+}
+// Vor der Fahrt: welche LKWs fahren heute durch ein Gebiet?
+function weatherHits(p, day) {
+  for (const t of p.trucks) {
+    if (t.status !== 'unterwegs' || !t.job) continue;
+    const held = t.hold === day;
+    if (TTYPE[t.type].heavy && isSunday(day)) continue;
+    const z = wxZoneOnPath(p, t, day);
+    if (held) { t.hold = null; if (z) msg(p, `👍 Gut aufgepasst! ${t.name} hat ${WX[z.k].kurz} bei ${CITY[z.city].name} abgewartet und fährt jetzt weiter.`, 'good'); continue; }
+    if (t.waitDays > 0) continue;
+    if (z && chance(WX_HIT)) wxHit(p, t, z);
   }
 }

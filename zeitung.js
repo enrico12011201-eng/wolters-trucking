@@ -401,6 +401,7 @@ function newspaper(p, r) {
     <div class="mh-sub">NEUESTE NACHRICHTEN AUS STRASSE, POLITIK, WIRTSCHAFT UND KANTINE</div>
     <div class="mh-bar"><span>Ausgabe ${CITY[p.hq].name} · für ${esc(companyOf(p))}</span><span>${fmtDate(day, true)}</span><span>Nr. ${day + 1} · 2,40 Euro</span></div>
     ${wichtig}
+    ${typeof wxPaper === 'function' ? wxPaper(p) : ''}
     <div class="ptop">
       <div class="pcol glosse"><h5>Der Rückspiegel</h5><p>${glosse}</p></div>
       <figure class="pphoto">${photo}<figcaption><span>${caption}</span><span>FOTO: BRUMMI-BOTE</span></figcaption></figure>
@@ -415,7 +416,6 @@ function newspaper(p, r) {
         <div class="box"><b>Wetter</b><br><span class="bigv">${w.icon} ${w.temp} °C</span><br>${w.text}</div>
         ${boom}
         <div class="box"><b>📈 Speditions-Börse</b><table class="boerse">${boerse}</table></div>
-        <div class="box"><b>🚦 Verkehrslage</b><ul class="jams">${jams}</ul></div>
       </aside>
     </div>
     ${calls.length ? `<div class="pcalls">${calls.map(m => `<div class="callnote"><b>📞 Telefonnotiz</b><p>${esc(m.text.replace(/^📞\s*/, ''))}</p></div>`).join('')}</div>` : ''}

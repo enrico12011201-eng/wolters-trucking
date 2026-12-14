@@ -431,7 +431,9 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
       ${job.order ? `<br><small>${CARGO[job.order.cargo].name} (${num(job.order.weight)} t) nach ${CITY[target].name} · ${eur(job.order.pay)}</small>` : ''}
       ${roadBar(t, 1 - rest / totalKm, job.legs[0].from, target)}
       <small>Noch ${num(Math.round(rest))} km · Ankunft ca. <b>${fmtDate(eta)}</b>${job.deadline !== null ? ` · Lieferfrist ${fmtDate(job.deadline)}${eta > job.deadline ? ' <span class="bad-t">⚠ wird knapp</span>' : ''}` : ''}</small>
-      ${t.waitDays ? `<br><small class="warn-t">Steht noch ${t.waitDays} Tag(e)</small>` : ''}`;
+      ${t.hold === G.day ? '<br><small class="warn-t">⏸ Macht heute Pause</small>' : t.waitDays ? `<br><small class="warn-t">Steht noch ${t.waitDays} Tag(e)</small>` : ''}`;
+    actions = `<div class="row actions"><button class="small ${t.hold === G.day ? 'primary' : ''}" data-act="holdTruck" data-arg="${t.id}" ${t.waitDays && t.hold !== G.day ? 'disabled' : ''}>${t.hold === G.day ? '▶ Doch heute weiterfahren' : '⏸ Heute Pause machen'}</button>
+      <span class="muted small">z. B. um ein Unwetter aus dem Wetterbericht abzuwarten</span></div>`;
   } else if (t.status === 'werkstatt') {
     status = `<span class="tag wait">in der Werkstatt</span> in ${CITY[t.city].name}`;
   } else {
@@ -458,7 +460,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
     <div class="bay-panel">
       <div class="bp-head"><div><h3>${esc(t.name)} <button class="link small" data-act="rename" data-arg="${t.id}" title="Umbenennen">✏️</button></h3>
         <span class="muted">${T.name} · ${T.klasse} · ${num(Math.round(t.km))} km gefahren</span></div>
-        <button class="small paintbtn" data-act="repaint" data-arg="${t.id}">🎨 Lackieren</button></div>
+        <div class="bp-btns"><button class="small paintbtn" data-act="repaint" data-arg="${t.id}">🎨 Lackieren</button><button class="small paintbtn" data-act="decorate" data-arg="${t.id}">🎀 Schmücken</button></div></div>
       <p>${status}</p>
       <p>${driverLine}</p>
       <div class="gauges">${bar(t.fuel / T.tank * 100, `⛽ Tank (${Math.round(t.fuel)} l)`)}${bar(t.cond, '🔧 Zustand')}${bar(t.tires, '🛞 Reifen')}</div>
@@ -505,7 +507,7 @@ function morning(p) {
   delete p._filmsDone;
   const r = p.reportNew ? p.lastReport : null;
   setTimeout(() => sayOne(SAY.morning), 400);
-  if (!r && !p.inbox.length) { pendingFlow(p); return; }
+  if (!r && !p.inbox.length && typeof wxPaper !== 'function') { pendingFlow(p); return; }   // mit Wetterbericht kommt die Zeitung jeden Tag
   const paperHtml = newspaper(p, r);
   throwPaper(() => {
     const m = showModal({ title: `☀️ Guten Morgen, ${esc(p.name)}! Die Zeitung ist da.`, body: paperHtml, wide: true,
@@ -738,7 +740,7 @@ const ACTIONS = {
   toggleRemind() { const p = curP(); p.remindIdle = !p.remindIdle; save(); render(); },
   toggleScenes() { localStorage.setItem(SCENE_KEY, scenesOn() ? '0' : '1'); render(); },
   toggleSound() { SFX.toggle(); render(); },
-  view360(arg) { const [tid, paint, logo, lc] = String(arg).split('|'); open360(tid, paint ? { paint, logo: logo === '' ? null : Number(logo), lc } : null); },
+  view360(arg) { const [tid, paint, logo, lc, deco] = String(arg).split('|'); open360(tid, paint ? { paint, logo: logo === '' ? null : Number(logo), lc, deco: typeof decoParse === 'function' ? decoParse(deco) : null } : null); },
   driverCard(arg) { driverCard(Number(arg)); },
   replayLog(arg) { replayScene(curP().log[Number(arg)]); },
   replayInbox(arg) { replayScene(curP().inbox[Number(arg)]); },
