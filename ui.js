@@ -299,24 +299,20 @@ const VIEWS = {
   },
   auftraege(p) {
     const ready = p.trucks.filter(t => truckReady(p, t));
-    let list = G.orders.filter(o => o.owner === null || o.owner === p.id);
-    let note = '';
-    if (UI.orderCity === 'near') {
-      if (!ready.length) { note = 'Sie haben im Moment keinen freien LKW mit Fahrer. Hier sehen Sie trotzdem alle Aufträge.'; }
-      else list = list.filter(o => o.special || ready.some(t => distKm(t.city, o.from) <= 150));
-    } else if (UI.orderCity !== 'all') list = list.filter(o => o.from === UI.orderCity);
+    const mine = G.orders.filter(o => o.owner === null || o.owner === p.id);
+    // Städte, in denen gerade eigene LKWs stehen (nicht unterwegs) – deren Aufträge kommen immer zuerst
+    const hereCities = [...new Set(p.trucks.filter(t => t.status !== 'unterwegs').map(t => t.city))];
     const sorters = {
       pay: (a, b) => b.pay - a.pay,
       km: (a, b) => a.km - b.km,
       city: (a, b) => CITY[a.from].name.localeCompare(CITY[b.from].name) || b.pay - a.pay,
       perkm: (a, b) => b.pay / b.km - a.pay / a.km,
     };
-    // Zuerst Sonderaufträge, dann Aufträge, die ein freier LKW übernehmen kann
+    // Zuerst Zeit- und Sonderaufträge, dann Aufträge, die ein freier LKW übernehmen kann
     // vor Ort annehmbar > per Leerfahrt erreichbar > Rest
     const rank = o => ready.some(t => truckCanTake(t, o) && t.city === o.from) ? 2 : ready.some(t => truckCanTake(t, o)) ? 1 : 0;
-    list.sort((a, b) => (!!b.timed - !!a.timed) || (b.special - a.special) || (rank(b) - rank(a)) || sorters[UI.orderSort](a, b));
-    const total = list.length; list = list.slice(0, 60);
-    const rows = list.map((o, i) => {
+    const order = (a, b) => (!!b.timed - !!a.timed) || (b.special - a.special) || (rank(b) - rank(a)) || sorters[UI.orderSort](a, b);
+    const row = (o, i) => {
       const able = ready.filter(t => truckCanTake(t, o)), fits = able.filter(t => t.city === o.from);
       const types = fittingTypes(o.cargo, o.weight).map(T => T.name).join(', ');
       const pay = payFor(p, o), last = o.offerUntil <= G.day;
@@ -331,13 +327,36 @@ const VIEWS = {
           ${fits.length ? `<button class="good" data-act="takeOrder" data-arg="${o.id}">✔ Annehmen</button><small class="good-t">📍 LKW vor Ort</small>`
           : able.length ? `<button data-act="takeOrder" data-arg="${o.id}">🚚 Leerfahrt hin</button><small class="muted">kein LKW in ${CITY[o.from].name}</small>`
           : `<small class="muted" title="Passende LKWs: ${types}">kein passender freier LKW<br>(braucht: ${types})</small>`}</div></li>`;
+    };
+    // 1) Aufträge aus den Städten, in denen die LKWs stehen
+    const here = hereCities.map(c => {
+      const list = mine.filter(o => o.from === c).sort(order);
+      const trucks = p.trucks.filter(t => t.status !== 'unterwegs' && t.city === c).map(t => esc(t.name)).join(', ');
+      return `<div class="ohere-city"><h3>📍 ${CITY[c].name} <small class="muted">– hier steht ${trucks}</small></h3>
+        <ol class="olist">${list.map(row).join('') || '<li class="oempty">Hier gibt es gerade keine Aufträge. Suchen Sie unten in anderen Städten.</li>'}</ol></div>`;
     }).join('');
+    // 2) Alle anderen Aufträge zum Suchen
+    let list = mine.filter(o => !hereCities.includes(o.from));
+    let note = '';
+    if (UI.orderCity === 'near') {
+      if (!ready.length) { note = 'Sie haben im Moment keinen freien LKW mit Fahrer. Hier sehen Sie trotzdem alle Aufträge.'; }
+      else list = list.filter(o => o.special || ready.some(t => distKm(t.city, o.from) <= 150));
+    } else if (UI.orderCity !== 'all') list = list.filter(o => o.from === UI.orderCity);
+    list.sort(order);
+    const total = list.length; list = list.slice(0, 60);
+    const rows = list.map(row).join('');
+    const hereCount = mine.filter(o => hereCities.includes(o.from)).length;
     return `<div class="clipboard">
       <div class="clip"><div class="clip-hole"></div></div>
       <div class="sheet s3"></div><div class="sheet s2"></div>
       <div class="sheet">
         <div class="sheet-head"><div><div class="sh-title">Auftragsliste</div><div class="sh-sub">${esc(companyOf(p))} · ${fmtDate(G.day, true)}</div></div>
-          <div class="sh-count"><b>${total}</b> Aufträge${total > 60 ? '<br><small>(die ersten 60)</small>' : ''}</div></div>
+          <div class="sh-count"><b>${hereCount}</b> hier vor Ort</div></div>
+        <div class="ohere">
+          <h2 class="osec">📍 Aufträge, wo Ihre LKWs stehen</h2>
+          ${here || '<div class="msg warn">Alle Ihre LKWs sind gerade unterwegs. Unten finden Sie alle Aufträge.</div>'}
+        </div>
+        <h2 class="osec">🔎 Andere Aufträge suchen <small class="muted">(${total}${total > 60 ? ', die ersten 60' : ''})</small></h2>
         <div class="sheet-filters">
           <label>Ladeort <select data-change="orderCity">
             <option value="near" ${UI.orderCity === 'near' ? 'selected' : ''}>In der Nähe meiner freien LKWs</option>
@@ -347,7 +366,7 @@ const VIEWS = {
             ${[['pay', 'Beste Bezahlung'], ['perkm', 'Beste Bezahlung pro km'], ['km', 'Kürzeste Strecke'], ['city', 'Ladeort A–Z']].map(([v, l]) => `<option value="${v}" ${UI.orderSort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         ${note ? `<div class="msg warn">${note}</div>` : ''}
-        <ol class="olist">${rows || '<li class="oempty">Keine Aufträge gefunden. Wählen Sie oben „Alle Städte“.</li>'}</ol>
+        <ol class="olist">${rows || '<li class="oempty">Keine weiteren Aufträge gefunden. Wählen Sie oben „Alle Städte“.</li>'}</ol>
         <p class="sheet-foot">✎ Freie LKWs können Aufträge auch in anderen Städten annehmen – sie fahren dann erst leer zum Ladeort.</p>
       </div></div>`;
   },

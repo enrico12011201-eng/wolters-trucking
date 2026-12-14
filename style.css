@@ -940,3 +940,7 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 .tuevplak.off::after { content: '✕'; position: absolute; font-size: 2.2rem; color: rgba(0,0,0,.45); }
 .modal .center .tuevplak { position: relative; left: auto; top: auto; width: 80px; height: 80px; margin: 0 auto .6rem; }
 .modal .center .tuevplak b { font-size: 1.7rem; } .modal .center .tuevplak small { font-size: 1.1rem; }
+/* Auftragsbrett: eigene Stadt oben */
+.osec { font-size: 1.35rem; margin: 1rem 0 .4rem; color: #1f3a5a; }
+.ohere { background: #eef7ee; border: 2px solid #8bc48f; border-radius: 12px; padding: .2rem .8rem .6rem; margin-bottom: 1rem; }
+.ohere-city h3 { margin: .6rem 0 .3rem; font-size: 1.2rem; }
