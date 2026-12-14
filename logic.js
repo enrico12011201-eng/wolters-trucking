@@ -767,12 +767,15 @@ const CHOICES = {
   },
 };
 
+// Ereignisse: etwa jeden 2.–3. Tag eins, und nie länger als 4 Tage gar nichts
+const EVENT_MAX_QUIET = 4;
 function dailyEvent(p) {
-  const p0 = clamp(0.12 + 0.025 * p.trucks.length, 0, 0.45);
+  const quiet = G.day - (p.lastEventDay === undefined ? G.day - 1 : p.lastEventDay);
+  const p0 = quiet >= EVENT_MAX_QUIET ? 1 : clamp(0.3 + 0.03 * p.trucks.length, 0, 0.6);
   const n = chance(p0) ? (chance(0.15) ? 2 : 1) : 0;
   for (let i = 0; i < n; i++) {
     const ev = pickWeighted(EVENTS, e => e.w(p));
-    if (ev) ev.run(p);
+    if (ev) { ev.run(p); p.lastEventDay = G.day; }
   }
 }
 
