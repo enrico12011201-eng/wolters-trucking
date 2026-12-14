@@ -280,6 +280,9 @@ function smoke(S, x, y, dark = false) {
 function addProp(S, type, screenX, extra = {}) { S.props.push({ type, wx: S.worldX + screenX, ...extra }); }
 
 const SCENES = {
+  leertank: { title: 'Tank leer!', speed: 300, dur: 5.6,
+    at: [[1.3, S => { comic(S, 'BLUBB … BLUBB …', tFront(S) - 170, tTop(S) - 30, '#ffd43b', 48); SFX.noise(0.5, 0.3, 160, 0.5); S.target = 0; S.braking = true; S.hazard = true; }],
+         [3.2, S => comic(S, '⛽ LEER!', tFront(S) - 90, tTop(S) - 70, '#ff8a3b')], [4.0, S => addProp(S, 'triangle', tRear(S) - 110)]] },
   reifen: { title: 'Reifenpanne!', speed: 320, dur: 5.6,
     at: [[1.6, S => {
       const i = S.truck.a.side.wheels.length - 1, w = wheelPos(S, i);

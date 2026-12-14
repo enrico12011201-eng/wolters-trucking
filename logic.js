@@ -128,7 +128,7 @@ function newGame(cfg) {
     const d = makeDriver(); d.skill = 3; d.wage = marketWage(3); d.mood = 75; d.truckId = t.id;
     p.drivers.push(d);
     msg(p, `Willkommen bei Ihrer neuen Spedition in ${CITY[pc.hq].name}! Sie besitzen einen ${TTYPE.p75.name} (${t.name}) mit ${d.g === 'w' ? 'Fahrerin' : 'Fahrer'} ${d.name}.`, 'good');
-    msg(p, 'Tipp: Unter „Aufträge“ finden Sie Ladungen. Nehmen Sie einen Auftrag an und klicken Sie dann oben auf „Tag beenden“.');
+    msg(p, 'Tipp: Unter „Aufträge“ finden Sie Ladungen. Annehmen kann nur ein LKW, der in der Abholstadt steht – sonst erst eine Leerfahrt dorthin. Vor jeder Fahrt volltanken! Dann oben auf „Tag beenden“ klicken.');
     G.players.push(p);
   });
   for (let i = 0; i < 6; i++) G.driverPool.push(makeDriver());
@@ -167,6 +167,14 @@ function refreshOrders() {
     let have = G.orders.filter(o => o.from === c.id && o.owner === null).length;
     while (have < target) { G.orders.push(makeOrder(c.id)); have++; }
   }
+  // Wo ein freier LKW eines Spielers steht, gibt es immer ein paar passende Aufträge
+  // (Aufträge kann man nur vor Ort annehmen – sonst gäbe es oft nur Leerfahrten)
+  for (const p of G.players) if (!p.bankrupt) for (const t of p.trucks) {
+    if (t.status !== 'frei' || isBlocked(t.city)) continue;
+    const T = TTYPE[t.type], need = 1 + p.trucks.filter(x => x.status === 'frei' && x.city === t.city && x.type === t.type).length;
+    let fit = G.orders.filter(o => o.from === t.city && o.owner === null && truckCanTake(t, o)).length;
+    while (fit < need) { G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap })); fit++; }
+  }
 }
 // Ankunftstag berechnen (Fahrtage ab startDay, Sonntagsfahrverbot beachten)
 function arrivalDay(km, T, d, startDay) {
@@ -194,7 +202,9 @@ function tripPlan(p, t, o) {
     profit: income - fuelCost - maut - wage };
 }
 function acceptOrder(p, t, o, refuel) {
+  if (t.city !== o.from) return false;      // Aufträge nur dort, wo der LKW steht – sonst erst Leerfahrt
   if (refuel) refuelTruck(p, t);
+  t.fullStart = t.fuel >= TTYPE[t.type].tank - 1;
   const plan = tripPlan(p, t, o);
   const legs = [];
   if (plan.empty > 0) legs.push({ from: t.city, to: o.from, km: plan.empty, done: 0, loaded: false });
@@ -203,9 +213,11 @@ function acceptOrder(p, t, o, refuel) {
   t.status = 'unterwegs';
   G.orders = G.orders.filter(x => x.id !== o.id);
   logNow(p, `${t.name} übernimmt ${CARGO[o.cargo].name} (${num(o.weight)} t) von ${CITY[o.from].name} nach ${CITY[o.to].name} für ${eur(plan.income)}.`);
+  return true;
 }
 function sendEmpty(p, t, cityId) {
   const km = distKm(t.city, cityId);
+  t.fullStart = t.fuel >= TTYPE[t.type].tank - 1;
   t.job = { order: null, legs: [{ from: t.city, to: cityId, km, done: 0, loaded: false }], leg: 0, deadline: null, start: G.day };
   t.status = 'unterwegs';
   logNow(p, `${t.name} fährt leer nach ${CITY[cityId].name} (${num(km)} km).`);
@@ -302,16 +314,21 @@ function moveTrucks(p, travelDay) {
   for (const t of p.trucks) {
     if (t.status !== 'unterwegs') continue;
     const T = TTYPE[t.type], d = driverOf(p, t);
+    if (t.stranded) { if (p.pending.some(e => e.ev === 'leertank' && e.ctx.tid === t.id)) continue; t.stranded = false; }
     if (t.waitDays > 0) { t.waitDays--; continue; }
     if (T.heavy && isSunday(travelDay)) continue; // Sonntagsfahrverbot
     let km = T.kmDay * driverFactor(d) * (winter ? 0.65 : 1) * (1 - (t.slow || 0));
     t.slow = 0;
     while (km > 0 && t.job) {
       const leg = t.job.legs[t.job.leg];
-      const step = Math.min(km, leg.km - leg.done);
-      // Diesel
-      let need = step * T.cons / 100;
-      if (t.fuel < need) { autohof += refuelTruck(p, t, 1.12); }
+      let step = Math.min(km, leg.km - leg.done);
+      // Diesel: Wer voll losgefahren ist und eine sehr lange Strecke hat, tankt an der Autobahn nach.
+      // Wer NICHT vollgetankt hat, bleibt liegen, wenn der Tank leer ist.
+      let need = step * T.cons / 100, dry = false;
+      if (t.fuel < need) {
+        if (t.fullStart) autohof += refuelTruck(p, t, 1.12);
+        else { step = Math.max(0, t.fuel / T.cons * 100); need = t.fuel; dry = true; }
+      }
       t.fuel = Math.max(0, t.fuel - need);
       pay(p, 'maut', step * T.maut * G.mautFactor);
       const heat = heatOn() ? 1.6 : 1;
@@ -325,9 +342,10 @@ function moveTrucks(p, travelDay) {
         if (t.job.leg >= t.job.legs.length) finishJob(p, t);
         else if (t.job.legs[t.job.leg].loaded) msg(p, `${t.name} hat in ${CITY[t.city].name} die Ladung aufgenommen.`);
       }
+      if (dry) { if (t.job) strandTruck(p, t); break; }
     }
   }
-  if (autohof > 0) msg(p, `Ihre Fahrer mussten unterwegs an der Autobahn tanken (teurer): ${eur(autohof)}. Tipp: Vor der Fahrt volltanken.`, 'warn');
+  if (autohof > 0) msg(p, `⛽ Die Strecke war länger als eine Tankfüllung – Ihre Fahrer haben unterwegs an der Autobahn nachgetankt (teurer): ${eur(autohof)}.`, 'warn');
 }
 
 function finishJob(p, t) {
@@ -681,7 +699,30 @@ function workshopScam(p, t) {
     options: ['Zähneknirschend bezahlen', 'Beschweren und Geld zurückfordern'], anim: d ? { k: 'abzocke', d: driverAnim(d) } : null });
 }
 
+// Tank leer: LKW bleibt liegen, morgen früh muss entschieden werden
+function strandTruck(p, t) {
+  const T = TTYPE[t.type], d = driverOf(p, t), leg = t.job.legs[t.job.leg];
+  t.fuel = 0; t.stranded = true;
+  const fee = rint(28, 45) * 10, a = round10(T.tank * G.diesel * 1.3), b = round10(T.tank * G.diesel * 1.05);
+  const wer = d ? d.name.split(' ')[0] : 'Der Fahrer';
+  const where = leg.done < 1 ? `kurz hinter ${CITY[leg.from].name}` : `zwischen ${CITY[leg.from].name} und ${CITY[leg.to].name}`;
+  msg(p, `⛽ ${t.name} ist ${where} mit leerem Tank liegen geblieben! Vor der Abfahrt wurde nicht vollgetankt.`, 'bad');
+  p.pending.push({ ev: 'leertank', ctx: { tid: t.id, fee, a, b }, title: '⛽ Tank leer – LKW liegen geblieben!',
+    text: `${t.name} steht ${where} auf dem Seitenstreifen – der Tank ist leer. Vor der Abfahrt wurde nicht vollgetankt. Wie soll es weitergehen?`,
+    options: [`Pannendienst rufen: Einsatz ${eur(fee)} + teurer Diesel ${eur(a)} – morgen geht es normal weiter`,
+      `${wer} holt Diesel mit dem Kanister: nur ${eur(b)}, aber der LKW verliert einen ganzen Tag`],
+    anim: { k: 'leertank', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) } });
+}
+
 const CHOICES = {
+  leertank(p, c, i) {
+    const t = p.trucks.find(x => x.id === c.tid); if (!t) return '';
+    const T = TTYPE[t.type], d = driverOf(p, t);
+    t.stranded = false; t.fuel = T.tank; t.fullStart = true;
+    if (i === 0) { pay(p, 'repairs', c.fee); pay(p, 'fuel', c.a); return `Der Pannendienst kommt mit dem Tankwagen. Kosten: ${eur(c.fee + c.a)}. ${t.name} fährt heute weiter.`; }
+    pay(p, 'fuel', c.b); t.waitDays = Math.max(t.waitDays || 0, 1); if (d) d.mood = clamp(d.mood - 8, 0, 100);
+    return `${d ? d.name.split(' ')[0] : 'Der Fahrer'} läuft stundenlang mit dem Kanister hin und her. Diesel: ${eur(c.b)}. ${t.name} steht heute noch und fährt morgen weiter.`;
+  },
   verkleidung(p, c, i) {
     const d = p.drivers.find(x => x.id === c.id), K = DISGUISES[c.k]; if (!d) return 'Der Fahrer ist schon weg.';
     if (i === 0) { d.mood = 100; p.rep = clamp(p.rep + 3, 0, 100); return K.stay(d); }
@@ -792,7 +833,7 @@ function load() {
 function migrate() {
   if (!G.market) initMarket();
   if (!G.p2p) G.p2p = [];
-  for (const p of G.players) { p.awards = p.awards || {}; p.contracts = p.contracts || []; }
+  for (const p of G.players) { p.awards = p.awards || {}; p.contracts = p.contracts || []; for (const t of p.trucks) if (t.fullStart === undefined) t.fullStart = true; }
   if (!G.used) weeklyExtras();
   wxEnsure();
   for (const p of G.players) { if (p.spouse === undefined) p.spouse = makeSpouse(); if (p.cashPrev === undefined) p.cashPrev = p.cash; }

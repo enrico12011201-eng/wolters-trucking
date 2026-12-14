@@ -838,3 +838,8 @@ svg.logo { flex: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); vertical-
 .deco .chip { color: var(--ink); display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .25rem; width: 6rem; background: #f6f8fa; border: 3px solid transparent; border-radius: 10px; font-size: .85rem; }
 .deco .chip.on { border-color: var(--brand); background: #fff3ea; }
 .deco .chip small { text-align: center; }
+
+/* Aufträge nur vor Ort */
+.oitem .oact small { display: block; }
+.ohint { background: #fff6e5; border: 2px solid #f2b705; border-radius: 10px; padding: .6rem .8rem; font-size: 1.05rem; }
+td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3rem; }

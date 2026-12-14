@@ -298,10 +298,10 @@ function historyOf(day) {
 }
 const MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
-const KICKER = { reifen: 'Panne', panne: 'Panne', stau: 'Verkehr', umleitung: 'Verkehr', blitzer: 'Polizei', kontrolle: 'Polizei', diebstahl: 'Kriminalität',
+const KICKER = { leertank: 'Panne', reifen: 'Panne', panne: 'Panne', stau: 'Verkehr', umleitung: 'Verkehr', blitzer: 'Polizei', kontrolle: 'Polizei', diebstahl: 'Kriminalität',
   dieselklau: 'Kriminalität', unfall: 'Unfall', tanken: 'Geld gespart', winter: 'Wetter', gehalt: 'Personal', krank: 'Personal', urlaub: 'Personal', geburtstag: 'Personal', lotto: 'Glück',
   held: 'Helden des Alltags', schlaf: 'Kurioses', fund: 'Fundsache', ehe: 'Familie', abzocke: 'Ärger mit der Werkstatt' };
-const PHOTO_T = { reifen: 2.3, panne: 3, stau: 4.6, umleitung: 3.6, blitzer: 2.1, kontrolle: 4.6, diebstahl: 3.1, dieselklau: 3.3, unfall: 2.7, tanken: 4.6, winter: 2.2 };
+const PHOTO_T = { leertank: 3.4, reifen: 2.3, panne: 3, stau: 4.6, umleitung: 3.6, blitzer: 2.1, kontrolle: 4.6, diebstahl: 3.1, dieselklau: 3.3, unfall: 2.7, tanken: 4.6, winter: 2.2 };
 function weatherOf(day) {
   const r = seeded(hashStr('wetter' + day)), mon = dateOf(day).getMonth();
   const base = [1, 2, 6, 11, 15, 19, 21, 20, 16, 11, 6, 2][mon], temp = Math.round(base + (r() - 0.5) * 8);
