@@ -364,7 +364,7 @@ function renderBuddy() {
   if (!G) { el.innerHTML = ''; document.body.classList.remove('ingame'); return; }
   document.body.classList.add('ingame');
   const p = curP();
-  const sig = JSON.stringify([lookOf(p), companyOf(p), logoOf(p), p.spouse ? [p.spouse.name, spouseLookOf(p.spouse)] : p.ex || '', p.alimony ? p.alimony.months : 0]);
+  const sig = JSON.stringify([lookOf(p), companyOf(p), logoOf(p), logoColorOf(p), p.hq, p.spouse ? [p.spouse.name, spouseLookOf(p.spouse)] : p.ex || '', p.alimony ? p.alimony.months : 0]);
   if (el.dataset.pid === String(p.id) && el.dataset.look === sig) { el.querySelector('.bcash').textContent = eur(p.cash); return; }
   el.dataset.pid = p.id; el.dataset.look = sig;
   el.innerHTML = `<div class="btop"><div class="blogo clickable" data-act="editCompany" title="Firmenname & Logo ändern">${logoSvg(logoOf(p), logoColorOf(p), 70)}</div>
