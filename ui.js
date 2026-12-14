@@ -336,9 +336,9 @@ const VIEWS = {
           <button class="bad small" data-act="fire" data-arg="${d.id}" ${t && t.status === 'unterwegs' ? 'disabled' : ''}>Entlassen</button></div></div>`; };
     const body = tab === 'bew'
       ? (pool.length ? `<div class="jgrid">${pool.map(applicant).join('')}</div>` : `<div class="jempty">📭 Keine neuen Bewerbungen.<br><small>Jeden Montag kommen neue.</small></div>`)
-        + `<p class="jhint">Jeden Montag kommen neue Bewerbungen.${G.players.length > 1 ? ' Die Bewerber sind für alle Spieler dieselben – wer zuerst kommt …' : ''}</p>`
+        + `<p class="jhint">Jeden Montag kommen neue Bewerbungen. Mehr Sterne = schneller, sparsamer, weniger Pannen und Kunden-Lob (siehe „Profil“).${G.players.length > 1 ? ' Die Bewerber sind für alle Spieler dieselben – wer zuerst kommt …' : ''}</p>`
       : (p.drivers.length ? `<div class="jgrid">${p.drivers.map(member).join('')}</div>` : `<div class="jempty">👥 Sie haben noch keine Fahrer.<br><small>Schauen Sie bei den Bewerbungen vorbei!</small></div>`)
-        + `<p class="jhint">Gute Fahrer (mehr Sterne) fahren schneller und machen weniger Fehler. Wer weniger als den Tariflohn bekommt, wird mit der Zeit unzufrieden. Beim Entlassen wird ein Monatslohn Abfindung fällig.</p>`;
+        + `<p class="jhint">Gute Fahrer (mehr Sterne) fahren schneller, brauchen weniger Diesel, schonen den LKW, machen weniger Fehler – und ab 4 Sternen zahlen Kunden einen Lob-Bonus. Mit einem Lehrgang bekommt ein Fahrer einen Stern mehr. Wer weniger als den Tariflohn bekommt, wird mit der Zeit unzufrieden. Beim Entlassen wird ein Monatslohn Abfindung fällig.</p>`;
     return `<div class="japp">
       <div class="japp-bar"><div class="japp-logo"><span class="jl-icon">🚚</span><div><b>FahrerFinder</b><small>Die Job-App für Berufskraftfahrer</small></div></div>
         <div class="japp-user">${logoSvg(logoOf(p), logoColorOf(p), 34)}<span>${esc(companyOf(p))}</span></div></div>
@@ -551,6 +551,7 @@ function driverCard(id) {
       <div class="dright"><table class="slim">${rows.map(([a, b]) => `<tr><td class="muted">${a}</td><td>${b}</td></tr>`).join('')}</table>
         ${stats}
         <p>🎣 Hobby: <b>${hobby}</b><br>🍽️ Lieblingsessen: <b>${food}</b><br>📻 Hört im LKW: <b>${music}</b></p>
+        <div class="perks"><b>Was bringen ${d.skill} Stern${d.skill > 1 ? 'e' : ''}?</b><ul>${starPerks(d.skill).map(x => `<li>${x}</li>`).join('')}</ul></div>
         <p class="saying">${saying}</p></div></div>`,
     buttons: own ? [{ label: 'Schließen', cls: 'primary' }] : [{ label: 'Einstellen', cls: 'good', act: () => ACTIONS.hire(String(d.id)) }, { label: 'Schließen' }] });
 }

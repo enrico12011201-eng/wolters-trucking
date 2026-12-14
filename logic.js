@@ -80,6 +80,20 @@ const truckOf = (p, d) => p.trucks.find(t => t.id === d.truckId) || null;
 const driverAnim = d => ({ id: d.id, name: d.name, g: d.g, age: d.age, mood: d.mood });
 const pron = d => d.g === 'w' ? { er: 'sie', Er: 'Sie', ihn: 'sie', sein: 'ihr', ihm: 'ihr' } : { er: 'er', Er: 'Er', ihn: 'ihn', sein: 'sein', ihm: 'ihm' };
 const driverFactor = d => 0.92 + 0.04 * (d ? d.skill : 1);
+// Was die Sterne bringen (3 Sterne = normal): Diesel, Verschleiß, Lob der Kunden, Schäden an der Ladung
+const starDiff = d => (d ? d.skill : 1) - 3;
+const fuelFactor = d => 1 - 0.04 * starDiff(d);          // 1 Stern +8 % Diesel, 5 Sterne −8 %
+const wearFactor = d => 1 - 0.15 * starDiff(d);          // 1 Stern +30 % Verschleiß, 5 Sterne −30 %
+const praiseShare = d => Math.max(0, 0.03 * starDiff(d)); // 4 Sterne +3 %, 5 Sterne +6 % Lob-Bonus bei pünktlicher Lieferung
+function starPerks(skill) {
+  const d = { skill }, pc = x => `${x > 0 ? '+' : '−'}${Math.round(Math.abs(x) * 100)} %`, out = [];
+  out.push(`🚚 Tempo: ${Math.round(TTYPE.p75.kmDay * driverFactor(d))} km statt ${Math.round(TTYPE.p75.kmDay * driverFactor({ skill: 3 }))} km am Tag (7,5-Tonner)`);
+  if (skill !== 3) out.push(`⛽ Diesel: ${pc(fuelFactor(d) - 1)}`, `🔧 Verschleiß an LKW und Reifen: ${pc(wearFactor(d) - 1)}`);
+  if (skill > 3) out.push(`⭐ Kunden loben den Fahrer: ${pc(praiseShare(d))} Bonus bei pünktlicher Lieferung, Ruf steigt schneller`);
+  if (skill <= 2) out.push('⚠️ Öfter Polizeikontrollen, Unfälle und beschädigte Ladung');
+  else if (skill === 3) out.push('🗺️ Verfährt sich manchmal');
+  return out;
+}
 const marketWage = skill => 2500 + skill * 180;
 
 function truckValue(t) {
@@ -205,7 +219,7 @@ function tripPlan(p, t, o) {
   const empty = distKm(t.city, o.from), loaded = o.km, total = empty + loaded;
   const arrive = arrivalDay(total, T, d, G.day);
   const days = arrive - G.day;
-  const fuelL = total * T.cons / 100;
+  const fuelL = total * T.cons * fuelFactor(d) / 100;
   const fuelCost = fuelL * G.diesel;
   const maut = total * T.maut * G.mautFactor;
   const wage = d ? d.wage / 30 * days : 0;
@@ -338,14 +352,15 @@ function moveTrucks(p, travelDay) {
       let step = Math.min(km, leg.km - leg.done);
       // Diesel: Wer voll losgefahren ist und eine sehr lange Strecke hat, tankt an der Autobahn nach.
       // Wer NICHT vollgetankt hat, bleibt liegen, wenn der Tank leer ist.
-      let need = step * T.cons / 100, dry = false;
+      const cons = T.cons * fuelFactor(d);
+      let need = step * cons / 100, dry = false;
       if (t.fuel < need) {
         if (t.fullStart) autohof += refuelTruck(p, t, 1.12);
-        else { step = Math.max(0, t.fuel / T.cons * 100); need = t.fuel; dry = true; }
+        else { step = Math.max(0, t.fuel / cons * 100); need = t.fuel; dry = true; }
       }
       t.fuel = Math.max(0, t.fuel - need);
       pay(p, 'maut', step * T.maut * G.mautFactor);
-      const heat = heatOn() ? 1.6 : 1;
+      const heat = (heatOn() ? 1.6 : 1) * wearFactor(d);
       t.cond = Math.max(0, t.cond - step / 1500 * heat);
       t.tires = Math.max(0, t.tires - step / 1000 * heat);
       t.km += step; leg.done += step; km -= step;
@@ -374,19 +389,23 @@ function finishJob(p, t) {
       amount = round10(o.pay * Math.max(0.5, 1 - 0.1 * late));
       text += ` – leider ${late} Tag${late > 1 ? 'e' : ''} zu spät. Abzug: ${eur(o.pay - amount)}`;
       p.rep = clamp(p.rep - 3 * late, 0, 100); p.stats.late++; type = 'warn';
-    } else { p.rep = clamp(p.rep + 0.5, 0, 100); }
+    } else { p.rep = clamp(p.rep + 0.5 + Math.max(0, 0.25 * starDiff(d)), 0, 100); }
     // Ereignisse bei der Ablieferung
     if (chance(0.015)) {
       const part = rnd(0, 0.5);
       text += `. Schlechte Nachricht: ${o.firm} ist pleite und zahlt nur ${Math.round(part * 100)} %!`;
       amount = round10(amount * part); type = 'bad';
-    } else if (chance(0.04)) {
+    } else if (chance(0.04 + 0.015 * Math.max(0, -starDiff(d)))) {
       if (p.insured) { text += '. Ein Teil der Ladung war beschädigt – die Versicherung zahlt, Selbstbeteiligung 300 €'; pay(p, 'other', 300); }
       else { const cut = round10(amount * rnd(0.2, 0.4)); amount -= cut; text += `. Ein Teil der Ladung war beschädigt. Schadenersatz (keine Versicherung): ${eur(cut)}`; }
       p.rep = clamp(p.rep - 2, 0, 100); type = 'warn';
     } else if (late <= 0 && chance(0.07)) {
       const bonus = round10(o.pay * rnd(0.1, 0.2));
       amount += bonus; text += `. ${o.firm} ist begeistert und zahlt ${eur(bonus)} Trinkgeld`; p.rep = clamp(p.rep + 2, 0, 100);
+    }
+    if (late <= 0 && d && praiseShare(d) > 0 && type !== 'bad') {
+      const praise = round10(o.pay * praiseShare(d));
+      amount += praise; text += `. ${o.firm} lobt ${d.name} (${d.skill} Sterne): ${eur(praise)} Bonus`;
     }
     earn(p, amount);
     p.stats.deliveries++;
