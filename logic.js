@@ -112,10 +112,10 @@ const marketWage = skill => 2500 + skill * 180;
 
 // Anhänger: mehr Nutzlast (größere Aufträge), dafür etwas langsamer, mehr Diesel und ggf. Maut wie ein schwerer LKW
 const TRAILERS = {
-  tr:    { name: 'Kleiner Anhänger',       cap: 1.0, price: 3900,  rentDay: 25,  fix: 15, kmF: 0.93, consF: 1.15 },
-  p75:   { name: 'Tandem-Anhänger',        cap: 3.5, price: 12500, rentDay: 60,  fix: 45, kmF: 0.92, consF: 1.18, maut: 0.22, heavy: true },
-  k18:   { name: 'Großer Anhänger',        cap: 10,  price: 32000, rentDay: 120, fix: 110, kmF: 0.92, consF: 1.2, maut: 0.34 },
-  kue18: { name: 'Kühl-Anhänger',          cap: 9,   price: 46000, rentDay: 160, fix: 140, kmF: 0.92, consF: 1.22, maut: 0.34 },
+  tr:    { name: 'Kleiner Anhänger',       cap: 1.0, price: 8000,  rentDay: 40,  fix: 30, kmF: 0.93, consF: 1.15 },
+  p75:   { name: 'Tandem-Anhänger',        cap: 3.5, price: 24000, rentDay: 95,  fix: 80, kmF: 0.92, consF: 1.18, maut: 0.22, heavy: true },
+  k18:   { name: 'Großer Anhänger',        cap: 10,  price: 58000, rentDay: 190, fix: 190, kmF: 0.92, consF: 1.2, maut: 0.34 },
+  kue18: { name: 'Kühl-Anhänger',          cap: 9,   price: 82000, rentDay: 250, fix: 240, kmF: 0.92, consF: 1.22, maut: 0.34 },
 };
 const trailerFor = tid => TRAILERS[tid] || null;
 const trailerOf = t => t.trailer ? TRAILERS[t.type] : null;
