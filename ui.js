@@ -537,7 +537,8 @@ function morning(p) {
   throwPaper(() => {
     const m = showModal({ title: `☀️ Guten Morgen, ${esc(p.name)}! Die Zeitung ist da.`, body: paperHtml, wide: true,
       buttons: [{ label: 'Weiter ▶', cls: 'primary', act: () => { p.reportNew = false; flushInbox(p); save(); render(); pendingFlow(p); } }] });
-    m.querySelector('.modal').classList.add('unroll');
+    m.querySelector('.modal').classList.add('unroll', 'papermodal');
+    m.querySelector('.btns').insertAdjacentHTML('beforeend', '<p class="pm-hint">Sie müssen nicht alles lesen – mit „Weiter“ geht es jederzeit zum Spiel.</p>');
   });
 }
 
