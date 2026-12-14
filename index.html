@@ -20,6 +20,7 @@
   var files = ['data.js', 'img/trucks/manifest.js', 'logic.js', 'visuals.js', 'karte.js', 'logos.js', 'figur.js', 'zeitung.js', 'haendler.js', 'bankier.js', 'ui.js', 'darlehen.js', 'extras.js', 'wetter.js', 'schmuck.js'];
   function go(v) {
     var q = v ? '?v=' + encodeURIComponent(v) : '';
+    window.APP_V = v;   // auch für die LKW-Bilder
     if (q) document.getElementById('css').href = 'style.css' + q;
     files.forEach(function (f) { var s = document.createElement('script'); s.src = f + q; s.async = false; document.body.appendChild(s); });
   }

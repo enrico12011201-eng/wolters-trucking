@@ -73,7 +73,7 @@ const logoColorOf = p => p.logoColor || p.color;
 const truckLook = (p, t) => ({ paint: (t && t.paint) || p.paint || (ART[t ? t.type : ''] || {}).paint || '#e8772e', logo: logoOf(p), lc: logoColorOf(p), deco: (t && t.deco) || null });
 const dealerLook = (p, tid) => ({ paint: p.paint || (ART[tid] || {}).paint || '#e8772e', logo: logoOf(p), lc: logoColorOf(p) });
 // Für Filmszenen (im Nachrichten-Objekt gespeichert)
-const tAnim = (p, t) => ({ pc: truckLook(p, t).paint, lg: logoOf(p), lc: logoColorOf(p) });
+const tAnim = (p, t) => ({ pc: truckLook(p, t).paint, lg: logoOf(p), lc: logoColorOf(p), dc: t && t.deco && typeof decoCode === 'function' ? decoCode(t.deco) : '' });
 const logoOf = p => (typeof p.logo === 'number' ? p.logo : p.id * 3 % LOGOS.length);
 
 // Auswahl-Dialog: Farbe wählen, dann eines der 30 Logos anklicken

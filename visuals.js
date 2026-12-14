@@ -6,9 +6,10 @@
 
 const ART = typeof TRUCK_ART !== 'undefined' ? TRUCK_ART : {};
 const IMG_BASE = 'img/trucks/';
+const IMG_Q = (typeof window !== 'undefined' && window.APP_V) ? '?v=' + encodeURIComponent(window.APP_V) : '';   // neue Bilder nach Updates sofort laden
 const imgCache = {};
 function loadImg(src) { if (!imgCache[src]) { const im = new Image(); im.src = src; imgCache[src] = im; } return imgCache[src]; }
-const sheetUrl = tid => `${IMG_BASE}${tid}_turn.png`;
+const sheetUrl = tid => `${IMG_BASE}${tid}_turn.png${IMG_Q}`;
 const imgReady = im => im && im.complete && im.naturalWidth > 0;
 
 // ---------- LKW-Bilder ----------
@@ -38,7 +39,7 @@ function truckFrameSvg(tid, f, look) {
   if (a.paint) s += `<image href="${IMG_BASE}${tid}_paint.png" ${pos} filter="url(#${paintFilter(look && look.paint || a.paint)})"/>`;
   const q = a.logo && a.logo[f];
   if (q && look && look.logo != null) s += `<g transform="${quadMatrix(q)}" opacity=".95">${logoInner(look.logo, look.lc)}</g>`;
-  if (look && look.deco && typeof decoSvg === 'function') s += decoSvg(a, f, look.deco);
+  if (look && look.deco && typeof decoSvg === 'function') s += decoSvg(a, f, look.deco, tid);
   return s + '</svg>';
 }
 // Seitenansicht als SVG (für kleine Fortschrittsbalken)
@@ -47,7 +48,7 @@ function sideSvg(tid, look, w, ml) {
   let s = `<svg viewBox="0 0 ${sd.w} ${sd.h}" style="width:${w}px;height:${h}px;margin-left:-${ml}px;display:block;flex:none"><image href="${IMG_BASE}${tid}_side.png" width="${sd.w}" height="${sd.h}"/>`;
   if (a.paint) s += `<image href="${IMG_BASE}${tid}_side_paint.png" width="${sd.w}" height="${sd.h}" filter="url(#${paintFilter(look.paint)})"/>`;
   if (sd.logo && look.logo != null) s += `<g transform="${quadMatrix(sd.logo)}">${logoInner(look.logo, look.lc)}</g>`;
-  if (look.deco && typeof decoSideSvg === 'function') s += decoSideSvg(a, look.deco);
+  if (look.deco && typeof decoSideSvg === 'function') s += decoSideSvg(a, look.deco, tid);
   return s + '</svg>';
 }
 function truckThumb(tid, cls = '', clickable = true, look = null) {
@@ -250,8 +251,10 @@ function makeState(def, anim) {
     const len = (a.side.x1 - a.side.x0) * k;
     const front = Math.min(780, 470 + len / 2);
     const look = { paint: anim.pc || a.paint, logo: anim.lg ?? null, lc: anim.lc || '#e8772e' };
-    S.truck = { tid, a, k, img: loadImg(`${IMG_BASE}${tid}_side.png`), wheel: loadImg(`${IMG_BASE}wheel.png`), look,
-      paintImg: a.paint ? loadImg(`${IMG_BASE}${tid}_side_paint.png`) : null, logoImg: look.logo != null && a.side.logo ? logoImage(look.logo, look.lc) : null,
+    const dk = anim.dc && typeof decoParse === 'function' ? decoParse(anim.dc) : null, hb = dk && dk.hut && a.dside ? a.dside['hut' + dk.hut] : null;
+    S.truck = { tid, a, k, img: loadImg(`${IMG_BASE}${tid}_side.png${IMG_Q}`), wheel: loadImg(`${IMG_BASE}wheel.png${IMG_Q}`), look,
+      paintImg: a.paint ? loadImg(`${IMG_BASE}${tid}_side_paint.png${IMG_Q}`) : null, logoImg: look.logo != null && a.side.logo ? logoImage(look.logo, look.lc) : null,
+      hatImg: hb ? loadImg(`${IMG_BASE}deco/${tid}_hut${dk.hut}_s.png${IMG_Q}`) : null, hatBox: hb,
       x: front - a.side.x1 * k, y: GROUND - a.side.groundY * k, flat: -1, tilt: 0, bounce: 0, smokeFront: false };
   }
   if (def.kind === 'portrait') {
@@ -529,6 +532,7 @@ function drawTruck(c, S) {
   if (pc) c.drawImage(pc, bx, by, a.w * k, a.h * k);
   if (imgReady(T.logoImg)) { const q = a.logo; c.save(); c.translate(bx, by); c.scale(k, k);
     c.transform((q[2] - q[0]) / 100, (q[3] - q[1]) / 100, (q[4] - q[0]) / 100, (q[5] - q[1]) / 100, q[0], q[1]); c.drawImage(T.logoImg, 0, 0, 100, 100); c.restore(); }
+  if (T.hatBox && imgReady(T.hatImg)) { const h = T.hatBox; c.drawImage(T.hatImg, bx + h[0] * k, by + h[1] * k, h[2] * k, h[3] * k); }
   a.wheels.forEach((w, i) => {
     const wx = bx + w.x * k, wy = by + w.y * k, wr = w.r * k, flat = i === T.flat;
     c.save(); c.translate(wx, wy + (flat ? wr * 0.2 : 0)); if (flat) c.scale(1.08, 0.8);
@@ -727,4 +731,4 @@ function dayTransition(day) {
 }
 
 // Bilder schon beim Start laden, damit die Filmchen sofort vollständig sind
-setTimeout(() => { loadImg(IMG_BASE + 'wheel.png'); for (const tid of Object.keys(ART)) { loadImg(`${IMG_BASE}${tid}_side.png`); loadImg(sheetUrl(tid)); if (ART[tid].paint) { loadImg(`${IMG_BASE}${tid}_paint.png`); loadImg(`${IMG_BASE}${tid}_side_paint.png`); } } }, 300);
+setTimeout(() => { loadImg(IMG_BASE + 'wheel.png' + IMG_Q); for (const tid of Object.keys(ART)) { loadImg(`${IMG_BASE}${tid}_side.png${IMG_Q}`); loadImg(sheetUrl(tid)); if (ART[tid].paint) { loadImg(`${IMG_BASE}${tid}_paint.png${IMG_Q}`); loadImg(`${IMG_BASE}${tid}_side_paint.png${IMG_Q}`); } } }, 300);

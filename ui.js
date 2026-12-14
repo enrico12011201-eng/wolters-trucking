@@ -68,7 +68,7 @@ function renderSetup() {
   }
   app.innerHTML = `<div class="setup">
     <div class="card title-hero">
-      <img class="title-img" src="img/title.jpg" alt="">
+      <img class="title-img" src="img/title.jpg${typeof IMG_Q !== 'undefined' ? IMG_Q : ''}" alt="">
       <div class="title-shade"></div>
       <div class="title-text">
         <div class="title-kicker">Die Speditions-Simulation</div>

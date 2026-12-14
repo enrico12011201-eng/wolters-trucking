@@ -376,7 +376,7 @@ function newspaper(p, r) {
     if (a && a.t) { const src = scenePhoto(a); if (src) { photo = `<img src="${src}" alt="">`; caption = `${leadKick}: ${esc(leadHead)}`; } }
     if (!photo && a && a.d) { photo = `<div class="pportrait">${avatarSvg(a.d, 220, SCENES[a.k] && SCENES[a.k].mood)}</div>`; caption = esc(a.d.name); }
   } else { [leadHead, leadText, leadKick] = [pol[0], pol[1], 'Politik']; }
-  if (!photo) { photo = `<img src="img/trucks/hero.png" alt="" class="hero">`; caption = 'Lastwagen auf deutschen Straßen – Archivbild'; }
+  if (!photo) { photo = `<img src="img/trucks/hero.png${typeof IMG_Q !== 'undefined' ? IMG_Q : ''}" alt="" class="hero">`; caption = 'Lastwagen auf deutschen Straßen – Archivbild'; }
 
   const more = items.slice(1, 9).map(it => {
     const [head, rest] = splitHead(it.m.text);
