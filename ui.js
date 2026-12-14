@@ -76,10 +76,51 @@ function showModal({ title, body, buttons = [{ label: 'OK', cls: 'primary' }], w
 }
 const closeAllModals = () => { modalRoot.innerHTML = ''; };
 
+// ---------- Spielstände ----------
+const curSlotName = () => { const s = G && slotList().find(x => x.id === G.slotId); return s ? s.name : 'Spielstand'; };
+function askSlotName(title, value, onOk) {
+  const m = showModal({ title, body: `<label>Name des Spielstands<input id="slotNameInput" maxlength="40" value="${esc(value)}"></label>`,
+    buttons: [{ label: '✔ OK', cls: 'primary', act: b => onOk(b.querySelector('#slotNameInput').value.trim() || value) }, { label: 'Abbrechen' }] });
+  const inp = m.querySelector('#slotNameInput'); inp.focus(); inp.select();
+  inp.onkeydown = e => { if (e.key === 'Enter') m.querySelector('.btns button.primary').click(); };
+}
+function showSlots() {
+  const L = slotSort(slotList()), cur = G && G.slotId;
+  const when = t => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' Uhr';
+  const rows = L.length ? L.map(s => `<div class="slotrow${s.id === cur ? ' cur' : ''}">
+      <div class="slotinfo"><b class="slotname2">${esc(s.name)}</b>${s.id === cur ? ' <span class="slottag">läuft gerade</span>' : ''}
+        <span>📅 Spieltag: ${fmtDate(s.day, true)}</span>
+        <span class="muted small">${s.players.length === 1 ? 'Firma' : s.players.length + ' Firmen'}: ${esc(s.players.join(', '))}</span>
+        <span class="muted small">Zuletzt gespeichert: ${when(s.saved)}</span></div>
+      <div class="slotbtns">${s.id === cur ? '' : `<button class="primary" data-slot="load" data-id="${s.id}">▶ Spielen</button>`}
+        <button class="ghost" data-slot="rename" data-id="${s.id}">✏️ Umbenennen</button>
+        ${s.id === cur ? '' : `<button class="ghost" data-slot="del" data-id="${s.id}">🗑️ Löschen</button>`}</div></div>`).join('')
+    : '<p>Noch keine Spielstände vorhanden. Starten Sie einfach ein neues Spiel!</p>';
+  const m = showModal({ title: '📁 Spielstände', wide: true,
+    body: `<p class="muted">Jedes Spiel hat einen eigenen Speicherplatz und wird automatisch gespeichert.</p><div class="slotlist">${rows}</div>`,
+    buttons: [...(G ? [{ label: '📑 Aktuelles Spiel als neuen Spielstand speichern', act: () => ACTIONS.saveAsNew() }] : []), { label: 'Schließen', cls: 'primary' }] });
+  m.querySelector('.slotlist').onclick = e => {
+    const b = e.target.closest('[data-slot]'); if (!b) return;
+    const id = Number(b.dataset.id), s = L.find(x => x.id === id); if (!s) return;
+    const again = () => { m.remove(); if (!G) render(); showSlots(); };
+    if (b.dataset.slot === 'load') {
+      if (G) save();
+      m.remove();
+      if (load(id)) { closeAllModals(); UI.tab = 'uebersicht'; startTurn(); toast(`Spielstand „${s.name}“ geladen.`); }
+      else toast('Dieser Spielstand konnte nicht geladen werden.');
+    } else if (b.dataset.slot === 'rename') {
+      askSlotName('✏️ Spielstand umbenennen', s.name, name => { renameSlot(id, name); if (G) render(); again(); });
+    } else if (b.dataset.slot === 'del') {
+      showModal({ title: '🗑️ Spielstand löschen?', body: `<p>Soll <b>„${esc(s.name)}“</b> (${fmtDate(s.day, true)}) wirklich gelöscht werden?</p><p>Das kann man <b>nicht rückgängig</b> machen.</p>`,
+        buttons: [{ label: 'Nein, behalten', cls: 'primary' }, { label: 'Ja, löschen', act: () => { deleteSlot(id); toast(`„${s.name}“ wurde gelöscht.`); again(); } }] });
+    }
+  };
+}
+
 // ---------- Startbildschirm ----------
 function renderSetup() {
   const S = UI.setup;
-  const hasSave = !!localStorage.getItem(SAVE_KEY);
+  const slots = slotList(), hasSave = slots.length > 0, last = slots.find(x => x.id === lastSlotId());
   let rows = '';
   for (let i = 0; i < S.n; i++) {
     rows += `<div class="setup-player" style="border-color:${PLAYER_COLORS[i]}">
@@ -99,7 +140,9 @@ function renderSetup() {
         <h1>Wolters <span>Trucking</span></h1>
         <p>Bauen Sie Ihre eigene Spedition auf – vom ersten kleinen LKW bis zur großen Flotte quer durch Deutschland!</p>
         <div class="title-btns">${hasSave ? '<button class="primary huge" data-act="continue">▶ Weiterspielen</button>' : ''}
-          <button class="${hasSave ? 'ghost light' : 'primary'} huge" data-act="toNewGame">🚚 Neues Spiel</button></div>
+          <button class="${hasSave ? 'ghost light' : 'primary'} huge" data-act="toNewGame">🚚 Neues Spiel</button>
+          ${hasSave ? `<button class="ghost light huge" data-act="slots">📁 Spielstände (${slots.length})</button>` : ''}</div>
+        ${last ? `<p class="title-last">Zuletzt gespielt: <b>${esc(last.name)}</b> · ${fmtDate(last.day, true)}</p>` : ''}
       </div>
     </div>
     <div class="card" id="newgame">
@@ -116,8 +159,9 @@ function renderSetup() {
         </select></label>
       </div>
       <p class="muted">Jede Firma startet mit einem kleinen LKW (7,5 t) und einem Fahrer. Klicken Sie auf die Figur, um Augen, Mund, Haare, Hut und mehr auszusuchen, und auf das Logo, um ein Firmenlogo zusammenzustellen (über 90 Zeichen, Buchstaben, Formen und Farben).</p>
+      <label class="slotname">Name für diesen Spielstand<input id="slotname" maxlength="40" value="${esc(S.slotName || defaultSlotName())}"></label>
       <button class="primary huge" data-act="startGame">🚚 Spiel starten</button>
-      ${hasSave ? '<p class="muted small">Achtung: Ein neues Spiel ersetzt den alten Spielstand.</p>' : ''}
+      ${hasSave ? '<p class="muted small">Das neue Spiel bekommt einen eigenen Speicherplatz – Ihre anderen Spielstände bleiben erhalten.</p>' : ''}
     </div>
     <div class="row center"><button class="ghost" data-act="help">❓ Spielanleitung</button>
       <button class="ghost" data-act="loadFile">📂 Spielstand aus Datei laden</button>
@@ -133,6 +177,7 @@ function readSetup() {
     if (co) S.companies[i] = co.value.trim() || `Spedition ${S.names[i]}`;
     if (h) S.hqs[i] = h.value;
   }
+  const sn = document.getElementById('slotname'); if (sn) S.slotName = sn.value.trim();
   const c = document.getElementById('capital'), g = document.getElementById('goal');
   if (c) S.capital = Number(c.value);
   if (g) S.goal = Number(g.value);
@@ -435,6 +480,8 @@ const VIEWS = {
         <button data-act="awards">🏆 Pokalvitrine</button>
         <button data-act="stats">📊 Statistik</button>
         <button data-act="calendar">📅 Kalender</button>
+        <button data-act="slots">📁 Spielstände</button>
+        <button data-act="saveAsNew">📑 Als neuen Spielstand speichern</button>
         <button data-act="saveFile">💾 Spielstand als Datei sichern</button>
         <button data-act="loadFile">📂 Spielstand aus Datei laden</button>
         <button data-act="toMain">🏠 Zum Startbildschirm</button>
@@ -443,7 +490,7 @@ const VIEWS = {
         <button data-act="editCompany">🏷️ Firmenname & Logo ändern</button>
         <button data-act="toggleRemind">${p.remindIdle ? '🔔 Erinnerung an freie LKWs: an' : '🔕 Erinnerung an freie LKWs: aus'}</button>
       </div>
-      <p class="muted">Das Spiel speichert automatisch nach jedem Tag.</p></div>`;
+      <p class="muted">Das Spiel speichert automatisch nach jedem Tag – im Spielstand <b>„${esc(curSlotName())}“</b>.</p></div>`;
   },
 };
 
@@ -692,13 +739,19 @@ const ACTIONS = {
     readSetup();
     const S = UI.setup;
     const start = () => {
+      const name = S.slotName || defaultSlotName();
       newGame({ goal: S.goal, capital: S.capital, players: Array.from({ length: S.n }, (_, i) => ({ name: S.names[i], hq: S.hqs[i], look: S.looks[i], company: S.companies[i], logo: S.logos[i], logoColor: S.logoColors[i] || null })) });
+      if (G.slotId) renameSlot(G.slotId, name); else save(name);
+      S.slotName = '';
       UI.tab = 'uebersicht'; startTurn();
     };
-    if (localStorage.getItem(SAVE_KEY)) showModal({ title: 'Neues Spiel starten?', body: '<p>Der bisherige Spielstand wird dabei überschrieben.</p>', buttons: [{ label: 'Ja, neues Spiel', cls: 'primary', act: start }, { label: 'Abbrechen' }] });
-    else start();
+    start();
   },
   continue() { if (load()) { UI.tab = 'uebersicht'; startTurn(); } else toast('Spielstand konnte nicht geladen werden.'); },
+  slots() { showSlots(); },
+  saveAsNew() { askSlotName('📑 Als neuen Spielstand speichern', defaultSlotName(), name => {
+    if (saveAsNew(name)) { render(); toast(`💾 Gespeichert als „${name}“. Sie spielen jetzt darin weiter – der vorige Spielstand bleibt so, wie er war.`); }
+  }); },
   toMain() { save(); G = null; render(); },
   endTurn() {
     const p = curP();
@@ -829,7 +882,13 @@ const ACTIONS = {
       const f = inp.files[0]; if (!f) return;
       const r = new FileReader();
       r.onload = () => {
-        try { const g = JSON.parse(r.result); if (!validGame(g)) throw 0; G = g; migrate(); save(); UI.tab = 'uebersicht'; closeAllModals(); startTurn(); toast('Spielstand geladen.'); }
+        try {
+          const g = JSON.parse(r.result); if (!validGame(g)) throw 0;
+          if (G) save();
+          G = g; G.slotId = null; migrate();
+          const name = 'Aus Datei: ' + f.name.replace(/\.json$/i, '').slice(0, 30);
+          save(name); UI.tab = 'uebersicht'; closeAllModals(); startTurn(); toast(`Spielstand geladen und als „${name}“ gespeichert.`);
+        }
         catch (e) { toast('Diese Datei ist kein Wolters-Trucking-Spielstand.'); }
       };
       r.readAsText(f);

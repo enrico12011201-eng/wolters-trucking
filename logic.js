@@ -1035,10 +1035,64 @@ const zuladungTrucks = p => loadedRoute(p).filter(t => { const l = t.job.legs[t.
 const freeDayDrivers = p => p.drivers.filter(d => { const t = truckOf(p, d); return t && t.status === 'frei' && !d.leaving && d.absent === 0; });
 
 // ---------- Speichern ----------
-function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(G)); } catch (e) { console.error(e); } }
-function load() {
-  try { const s = localStorage.getItem(SAVE_KEY); if (!s) return false; G = JSON.parse(s); if (validGame(G)) migrate(); return validGame(G); }
-  catch (e) { return false; }
+// Mehrere Speicherplätze: Liste unter SLOTS_KEY, jedes Spiel unter SLOT_PREFIX + id
+const SLOTS_KEY = 'brummiKontor.slots.v1', SLOT_PREFIX = 'brummiKontor.slot.', LAST_KEY = 'brummiKontor.lastSlot';
+function slotList() {
+  let L = null;
+  try { L = JSON.parse(localStorage.getItem(SLOTS_KEY)); } catch (e) { L = null; }
+  if (!Array.isArray(L)) {   // alter Einzel-Spielstand wird zum ersten Speicherplatz
+    L = [];
+    try {
+      const old = localStorage.getItem(SAVE_KEY);
+      if (old) {
+        const g = JSON.parse(old);
+        if (validGame(g)) { g.slotId = 1; L.push(slotMeta(g, 'Spielstand 1')); localStorage.setItem(SLOT_PREFIX + 1, JSON.stringify(g)); localStorage.setItem(LAST_KEY, '1'); }
+        localStorage.removeItem(SAVE_KEY);
+      }
+      localStorage.setItem(SLOTS_KEY, JSON.stringify(L));
+    } catch (e) { console.error(e); }
+  }
+  return L;
+}
+function slotMeta(g, name) {
+  return { id: g.slotId, name, day: g.day, players: g.players.map(p => p.company || p.name), saved: Date.now() };
+}
+const slotSort = L => L.slice().sort((a, b) => b.saved - a.saved);
+function newSlotId() { const L = slotList(); return L.reduce((m, s) => Math.max(m, s.id), 0) + 1; }
+function defaultSlotName() { const L = slotList(); let n = L.length + 1; while (L.some(s => s.name === 'Spielstand ' + n)) n++; return 'Spielstand ' + n; }
+// gibt true zurück, wenn es geklappt hat
+function save(name) {
+  if (!G) return false;
+  try {
+    const L = slotList();
+    if (!G.slotId) G.slotId = newSlotId();
+    localStorage.setItem(SLOT_PREFIX + G.slotId, JSON.stringify(G));
+    const i = L.findIndex(s => s.id === G.slotId);
+    const meta = slotMeta(G, name || (i >= 0 ? L[i].name : defaultSlotName()));
+    if (i >= 0) L[i] = meta; else L.push(meta);
+    localStorage.setItem(SLOTS_KEY, JSON.stringify(L));
+    localStorage.setItem(LAST_KEY, String(G.slotId));
+    return true;
+  } catch (e) {
+    console.error(e);
+    if (typeof toast === 'function' && Date.now() - (save.warned || 0) > 20000) save.warned = Date.now(), toast('⚠️ Der Speicher ist voll! Bitte unter „📁 Spielstände“ alte Spielstände löschen.');
+    return false;
+  }
+}
+// Spiel als neuen, eigenen Speicherplatz ablegen (Kopie)
+function saveAsNew(name) { G.slotId = newSlotId(); return save(name || defaultSlotName()); }
+function lastSlotId() { const L = slotList(), id = Number(localStorage.getItem(LAST_KEY)); return L.some(s => s.id === id) ? id : (slotSort(L)[0] || {}).id || 0; }
+function load(id = lastSlotId()) {
+  try {
+    const s = localStorage.getItem(SLOT_PREFIX + id); if (!s) return false;
+    const g = JSON.parse(s); if (!validGame(g)) return false;
+    G = g; G.slotId = id; migrate(); localStorage.setItem(LAST_KEY, String(id)); return true;
+  } catch (e) { return false; }
+}
+function renameSlot(id, name) { const L = slotList(), s = L.find(x => x.id === id); if (s) { s.name = name; localStorage.setItem(SLOTS_KEY, JSON.stringify(L)); } }
+function deleteSlot(id) {
+  const L = slotList().filter(x => x.id !== id);
+  localStorage.removeItem(SLOT_PREFIX + id); localStorage.setItem(SLOTS_KEY, JSON.stringify(L));
 }
 // ältere Spielstände ergänzen
 function migrate() {
