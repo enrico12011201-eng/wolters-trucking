@@ -34,10 +34,41 @@ function spouseLookOf(sp) {
   return L;
 }
 // Figur als rundes Porträt (wie die Fahrer-Bilder)
-function figAvatar(L, size = 56) {
+function figAvatar(L, size = 56, bg = '#efe0ef') {
   const inner = playerSvg(L, size).replace(/^<svg[^>]*>|<\/svg>$/g, '').replace(/<g class="m-open">[\s\S]*?<\/g>/, '');
   return `<svg class="avatar" viewBox="-20 -10 240 240" width="${size}" height="${size}" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="100" cy="110" r="120" fill="#efe0ef"/>${inner}</svg>`;
+    <circle cx="100" cy="110" r="120" fill="${bg}"/>${inner}</svg>`;
+}
+// Fahrer & Bewerber im selben Figuren-Stil: festes Aussehen aus Name + Nummer, passend zum Alter
+function driverLook(d) {
+  const r = seeded(hashStr('fahrer|' + d.name + '|' + d.id)), pk = a => a[Math.floor(r() * a.length)];
+  const w = d.g === 'w', L = randomLook('fahrer|' + d.id + '|' + d.name, d.g);
+  L.hair = w ? pk([4, 5, 6, 7, 2]) : pk([0, 1, 1, 2, 2, 3, 4, 9]);
+  L.hairColor = r() < clamp((d.age - 42) / 25, 0, 0.9) ? pk([7, 7, 8]) : pk([0, 1, 1, 2, 2, 3, 5, 6]);
+  L.hat = pk([0, 0, 0, 0, 1, 1, 2, 5, 8]);
+  L.glasses = r() < 0.28 ? pk([1, 2, 2, 6]) : 0;
+  L.beard = w ? 0 : r() < 0.45 ? pk([1, 1, 2, 2, 3, 4]) : 0;
+  L.beardColor = L.beard && L.hairColor < 7 && r() < 0.2 ? pk([7, 8]) : -1;   // manchmal grauer Bart zu dunklen Haaren
+  L.neck = r() < 0.3 ? pk([1, 3, 4, 5]) : 0;
+  L.mouth = pk([0, 0, 1, 2, 3, 4, 6, 7]);
+  return L;
+}
+// Stimmung ins Gesicht übertragen (glücklich, normal, traurig, krank, cool, Party)
+function moodLook(L, m) {
+  const M = { ...L };
+  if (m === 'happy') { if (![0, 1, 4, 6, 7].includes(M.mouth)) M.mouth = 0; }
+  else if (m === 'neutral') M.mouth = 2;
+  else if (m === 'sad') { M.mouth = 10; if ([3, 6].includes(M.eyes)) M.eyes = 0; }
+  else if (m === 'sick') { M.mouth = 10; M.eyes = 8; M.skinColor = '#cfe0b0'; }
+  else if (m === 'cool') { M.mouth = 1; M.glasses = 3; }
+  else if (m === 'party') { M.mouth = 4; M.eyes = 3; M.hat = 4; }
+  return M;
+}
+function driverAvatar(d, size, mood) {
+  const r = seeded(hashStr(d.name + '|' + d.id));
+  const bg = ['#dbe7f3', '#f3e6d6', '#e1f0e3', '#efe0ef', '#f4eccf'][Math.floor(r() * 5)];
+  const m = mood || (d.mood >= 60 ? 'happy' : d.mood >= 30 ? 'neutral' : 'sad');
+  return figAvatar(moodLook(driverLook(d), m), size, bg);
 }
 
 // ---------- Bauteile (viewBox -20 -60 240 280, Kopfmitte 100/110) ----------
@@ -52,13 +83,13 @@ function eyesSvg(t, L) {
   switch (t) {
     case 0: e = two(x => `<circle cx="${x}" cy="105" r="5" fill="#2a1d18"/>`) + brows(); break;
     case 1: e = two(x => `<ellipse cx="${x}" cy="105" rx="9" ry="10" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="${x + 1}" cy="106" r="6" fill="#4a7fb5"/><circle cx="${x + 1}" cy="106" r="3.2" fill="#111"/><circle cx="${x + 3}" cy="103" r="1.8" fill="#fff"/>`) + brows(-3); break;
-    case 2: e = two(x => `<ellipse cx="${x}" cy="106" rx="9" ry="7" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="${x}" cy="108" r="4" fill="#2a1d18"/><path d="M${x - 10} 105 Q${x} 96 ${x + 10} 105 Z" fill="${SKINS[L.skin]}" stroke="#333" stroke-width="1.5"/>`) + brows(2); break;
+    case 2: e = two(x => `<ellipse cx="${x}" cy="106" rx="9" ry="7" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="${x}" cy="108" r="4" fill="#2a1d18"/><path d="M${x - 10} 105 Q${x} 96 ${x + 10} 105 Z" fill="${L.skinColor || SKINS[L.skin]}" stroke="#333" stroke-width="1.5"/>`) + brows(2); break;
     case 3: e = two(x => `<path d="M${x - 8} 108 Q${x} 98 ${x + 8} 108" stroke="#2a1d18" stroke-width="3.5" fill="none" stroke-linecap="round"/>`) + brows(-2); break;
     case 4: e = two(x => `<circle cx="${x}" cy="104" r="11" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="${x}" cy="104" r="3" fill="#111"/>`) + brows(-8); break;
     case 5: e = two(x => `<ellipse cx="${x}" cy="106" rx="9" ry="4" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="${x + 4}" cy="106" r="3" fill="#111"/>`) + brows(4, 3); break;
     case 6: e = two(x => `<ellipse cx="${x}" cy="104" rx="8" ry="11" fill="#2a1d18"/><circle cx="${x + 3}" cy="99" r="3" fill="#fff"/><circle cx="${x - 3}" cy="109" r="1.6" fill="#fff"/>`) + brows(-5); break;
     case 7: e = `<circle cx="80" cy="105" r="8" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="85" cy="105" r="3.5" fill="#111"/><circle cx="120" cy="105" r="8" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="115" cy="105" r="3.5" fill="#111"/>` + brows(-2); break;
-    case 8: e = two(x => `<circle cx="${x}" cy="105" r="4.5" fill="#2a1d18"/><path d="M${x - 8} 112 Q${x} 118 ${x + 8} 112" stroke="#9a6a55" stroke-width="2" fill="none"/><path d="M${x - 9} 100 L${x + 9} 100" stroke="${SKINS[L.skin]}" stroke-width="5"/>`) + brows(3); break;
+    case 8: e = two(x => `<circle cx="${x}" cy="105" r="4.5" fill="#2a1d18"/><path d="M${x - 8} 112 Q${x} 118 ${x + 8} 112" stroke="#9a6a55" stroke-width="2" fill="none"/><path d="M${x - 9} 100 L${x + 9} 100" stroke="${L.skinColor || SKINS[L.skin]}" stroke-width="5"/>`) + brows(3); break;
     default: e = two(x => `<ellipse cx="${x}" cy="106" rx="8" ry="7" fill="#fff" stroke="#333" stroke-width="1.5"/><circle cx="${x}" cy="107" r="3.5" fill="#111"/>`) ;
       B = `<path d="M68 88 L91 97 M132 88 L109 97" stroke="${brow}" stroke-width="5" stroke-linecap="round"/>`;
   }
@@ -76,6 +107,7 @@ function mouthSvg(t) {
     '<path d="M84 140 Q100 160 116 140 Z" fill="#5a1f1f"/><path d="M86 141 L97 141 L97 146 L88 146Z M103 141 L114 141 L112 146 L103 146Z" fill="#fff"/>',
     '<ellipse cx="100" cy="146" rx="6" ry="5" fill="#d9707a" stroke="#a5454f" stroke-width="2"/>',
     '<path d="M86 145 Q93 138 100 142 Q107 138 114 145 Q100 156 86 145Z" fill="#d1243a"/><path d="M88 145 Q100 148 112 145" stroke="#8a1020" stroke-width="1.5" fill="none"/>',
+    '<path d="M86 150 Q100 138 114 150" stroke="#5a2a20" stroke-width="3.5" fill="none" stroke-linecap="round"/>',
   ][t];
   const big = [1, 4, 7].includes(t), lips = t === 9 ? 'stroke="#d1243a" stroke-width="3.5"' : '';
   const open = `<ellipse cx="100" cy="147" rx="${big ? 13 : 10}" ry="${big ? 10 : 8}" fill="#5a1f1f" ${lips}/><ellipse cx="100" cy="${big ? 153 : 151}" rx="${big ? 7 : 5.5}" ry="3.5" fill="#e66"/>${[1, 7].includes(t) ? '<rect x="91" y="139" width="18" height="4" fill="#fff"/>' : ''}`;
@@ -147,7 +179,7 @@ function neckSvg(t) {
 // Komplette Figur
 function playerSvg(L, size = 120, cls = '') {
   L = L || randomLook('x');
-  const skin = SKINS[L.skin] || SKINS[1], hc = HAIR_COLORS[L.hairColor] ? HAIR_COLORS[L.hairColor][1] : '#4a2f1d';
+  const skin = L.skinColor || SKINS[L.skin] || SKINS[1], hc = HAIR_COLORS[L.hairColor] ? HAIR_COLORS[L.hairColor][1] : '#4a2f1d';
   const bc = HAIR_COLORS[beardColorIdx(L)] ? HAIR_COLORS[beardColorIdx(L)][1] : hc;
   const hideHair = L.hat === 3;
   const w = L.g === 'w' ? 49 : 52;

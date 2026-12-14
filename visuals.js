@@ -86,6 +86,7 @@ function seeded(seed) { let s = seed || 1; return () => { s ^= s << 13; s >>>= 0
 function avatarSvg(d, size = 56, mood) {
   if (d.disguise) return disguiseSvg(d, size, mood);
   if (d.spouse && typeof figAvatar === 'function') return figAvatar(d.look || spouseLookOf(d), size);
+  if (typeof driverAvatar === 'function') return driverAvatar(d, size, mood);
   const r = seeded(hashStr(d.name + '|' + d.id));
   const pk = arr => arr[Math.floor(r() * arr.length)];
   const w = d.g === 'w';
