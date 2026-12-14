@@ -4,13 +4,26 @@
 // =====================================================================
 
 const FS_KEY = 'brummiKontor.fontsize';
-const UI = { tab: 'uebersicht', orderCity: 'near', orderSort: 'pay', setup: { n: 1, names: ['Opa', 'Oma', 'Spieler 3', 'Spieler 4', 'Spieler 5', 'Spieler 6', 'Spieler 7', 'Spieler 8'],
-  hqs: ['hh', 'm', 'k', 'b', 'f', 's', 'l', 'kr'], looks: [], capital: 60000, goal: 1000000,
-  companies: ['Wolters Transporte', 'Omas Eil-Express', 'Blitz-Logistik', 'Nordlicht Spedition', 'Rhein-Fracht', 'Alpen-Trans', 'Elbe-Express', 'Ruhrpott-Cargo'],
-  logos: [0, 10, 3, 7, 20, 6, 25, 15], logoColors: [] } };
-UI.setup.looks = UI.setup.names.map((n, i) => randomLook('start' + i, i === 1 ? 'w' : i === 0 ? 'm' : null));
-UI.setup.looks[0].hair = 2; UI.setup.looks[0].hairColor = 7; UI.setup.looks[0].hat = 0; UI.setup.looks[0].glasses = 1;
-UI.setup.looks[1].hair = 6; UI.setup.looks[1].hairColor = 8; UI.setup.looks[1].hat = 0; UI.setup.looks[1].neck = 2; UI.setup.looks[1].mouth = 9;
+// Startspieler: „Spieler 1“, „Spieler 2“ … – Aussehen, Firma, Logo und Sitz sind jedes Mal zufällig
+const START_COMPANIES = ['Blitz-Logistik', 'Nordlicht Spedition', 'Rhein-Fracht', 'Alpen-Trans', 'Elbe-Express', 'Ruhrpott-Cargo', 'Sonnenschein Transporte',
+  'Eichhörnchen-Express', 'Adler Logistik', 'Kilometerfresser GmbH', 'Diesel & Söhne', 'Brummbär Spedition', 'Hanse-Fracht', 'Weserland Transporte', 'Donau-Kurier',
+  'Taunus-Trans', 'Harz-Express', 'Fischkopp Logistik', 'Weißwurst-Express', 'Pfälzer Fuhren', 'Ostsee-Cargo', 'Schwarzwald-Spedition', 'Möwe Transporte',
+  'Kurbelwelle & Co.', 'Hupkonzert GmbH', 'Rasthof-Rakete', 'Spedition Sausewind', 'Bergauf Logistik', 'Glückspilz Transporte', 'Lindenblatt Fracht',
+  'Feierabend-Express', 'Kaffeetassen-Kurier', 'Pünktlich & Partner', 'Fernweh Logistik', 'Kranich Spedition', 'Leuchtturm Transporte', 'Sauerland-Sprinter',
+  'Spreewald-Fracht', 'Schnecke Express', 'Goldene Achse Logistik', 'Sternfahrt Transporte', 'Holsteiner Fuhrbetrieb'];
+const START_HQS = ['hh', 'm', 'k', 'b', 'f', 's', 'l', 'kr', 'h', 'n', 'dd', 'hb', 'do', 'e', 'ma', 'ka'];
+const shuffled = a => a.map(x => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map(x => x[1]);
+function randomStartPlayer(S, i, others) {
+  S.looks[i] = freshLook(Math.random());
+  S.companies[i] = pick(START_COMPANIES.filter(c => !others.includes(c)));
+  S.logos[i] = randomLogo();
+  S.logoColors[i] = pick(PAINTS.filter(([n]) => n !== 'Weiß'))[1];
+  S.hqs[i] = pick(START_HQS.filter(h => !S.hqs.some((x, j) => j !== i && j < S.n && x === h)));
+}
+const UI = { tab: 'uebersicht', orderCity: 'near', orderSort: 'pay', setup: { n: 1, names: Array.from({ length: 8 }, (_, i) => `Spieler ${i + 1}`),
+  hqs: shuffled(START_HQS).slice(0, 8), looks: [], capital: 60000, goal: 1000000, companies: [], logos: [], logoColors: [] } };
+UI.setup.companies = shuffled(START_COMPANIES).slice(0, 8);
+for (let i = 0; i < 8; i++) { UI.setup.looks[i] = freshLook(Math.random()); UI.setup.logos[i] = randomLogo(); UI.setup.logoColors[i] = pick(PAINTS.filter(([n]) => n !== 'Weiß'))[1]; }
 const app = document.getElementById('app');
 const modalRoot = document.getElementById('modal-root');
 
@@ -64,7 +77,8 @@ function renderSetup() {
       <div class="sfig clickable" data-act="setupLogo" data-arg="${i}" title="Logo aussuchen">${logoSvg(S.logos[i], S.logoColors[i] || PLAYER_COLORS[i], 84)}<small>🏷️ Logo</small></div>
       <div class="sfields"><label>Name von Spieler ${i + 1}<input id="pname${i}" maxlength="20" value="${esc(S.names[i])}"></label>
       <label>Name der Firma<input id="pcomp${i}" maxlength="28" value="${esc(S.companies[i])}"></label>
-      <label>Firmensitz<select id="phq${i}">${cityOpts(S.hqs[i])}</select></label></div></div>`;
+      <label>Firmensitz<select id="phq${i}">${cityOpts(S.hqs[i])}</select></label>
+      <button class="small ghost" data-act="setupRandom" data-arg="${i}">🎲 Alles neu würfeln</button></div></div>`;
   }
   app.innerHTML = `<div class="setup">
     <div class="card title-hero">
@@ -91,7 +105,7 @@ function renderSetup() {
           ${[[500000, '500.000 € Firmenwert'], [1000000, '1 Million € Firmenwert'], [2000000, '2 Millionen € Firmenwert'], [0, 'Kein Ziel – endlos spielen']].map(([v, l]) => `<option value="${v}" ${v === S.goal ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
       </div>
-      <p class="muted">Jede Firma startet mit einem kleinen LKW (7,5 t) und einem Fahrer. Klicken Sie auf die Figur, um Augen, Mund, Haare, Hut und mehr auszusuchen, und auf das Logo, um eines von 30 Firmenlogos zu wählen.</p>
+      <p class="muted">Jede Firma startet mit einem kleinen LKW (7,5 t) und einem Fahrer. Klicken Sie auf die Figur, um Augen, Mund, Haare, Hut und mehr auszusuchen, und auf das Logo, um ein Firmenlogo zusammenzustellen (über 90 Zeichen, Buchstaben, Formen und Farben).</p>
       <button class="primary huge" data-act="startGame">🚚 Spiel starten</button>
       ${hasSave ? '<p class="muted small">Achtung: Ein neues Spiel ersetzt den alten Spielstand.</p>' : ''}
     </div>
@@ -786,6 +800,7 @@ const ACTIONS = {
     m.querySelector('#ceLogo').onclick = () => openLogoPicker(logo, lc, '🏷️ Logo aussuchen', (n, c) => { logo = n; lc = c; m.querySelector('#ceLogo').innerHTML = `${logoSvg(n, c, 96)}<small>Logo & Farbe ändern</small>`; });
   },
   repaint(arg) { const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (t) choosePaint(p, t, false); },
+  setupRandom(arg) { readSetup(); const i = Number(arg), S = UI.setup; randomStartPlayer(S, i, S.companies.filter((c, j) => j !== i)); renderSetup(); },
   setupLook(arg) { readSetup(); const i = Number(arg), S = UI.setup; openCreator(S.looks[i], S.names[i], L => { S.looks[i] = L; renderSetup(); }); },
   saveFile() {
     const blob = new Blob([JSON.stringify(G)], { type: 'application/json' });

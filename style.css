@@ -854,3 +854,32 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 .filmshow .fs-title { font-size: 30px; font-weight: 800; margin-bottom: 10px; }
 .filmshow .fs-scene canvas { width: 100%; height: auto; border-radius: 12px; display: block; }
 .filmshow .fs-bar { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 20px; }
+
+/* ---- Zeitung: neue Rubriken ---- */
+.paper .mgbr { margin-top: .45rem; padding-top: .4rem; border-top: 1px dotted #b08a40; font-size: .92rem; }
+.paper .witz .w2 { border-top: 1px dotted #999; padding-top: .35rem; }
+.paper .witz p { margin: .3rem 0; }
+.paper .pmix { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: .9rem; border-top: 3px double #222; padding-top: .7rem; }
+.paper .pmix .pm-col + .pm-col { border-left: 1px solid #999; padding-left: 1rem; }
+.paper .pmix article h4 { margin: .15rem 0 .25rem; font-size: 1.1rem; }
+.paper .pmix article p { margin: 0 0 .6rem; }
+.paper .pmix .mgold2 { background: #fff4dc; }
+.paper .pmix .mgold2 h4 { margin: .2rem 0; }
+.paper .pmix2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .8rem; margin-top: .8rem; }
+.paper .pmix2 p { margin: .3rem 0; }
+.paper .pmix2 .staedte p, .paper .pmix2 .branche p { border-top: 1px dotted #999; padding-top: .3rem; }
+.paper .pmix2 .tipp { background: #e9f6ec; } .paper .pmix2 .zahl { background: #eef4f8; text-align: center; }
+.paper .pmix2 .raetsel { background: #f1ecfa; } .paper .pmix2 .rezept { background: #fff6e6; } .paper .pmix2 .regel { background: #f3f8ee; }
+@media (max-width: 900px) { .paper .pmix { grid-template-columns: 1fr; } .paper .pmix .pm-col + .pm-col { border: 0; padding: 0; } }
+/* ---- Logo-Baukasten ---- */
+.lpwrap { display: grid; grid-template-columns: 200px 1fr; gap: 1rem; align-items: start; }
+.lpprev { position: sticky; top: 0; text-align: center; background: #f5f7fa; border-radius: 12px; padding: .8rem; }
+.lpopts { max-height: 62vh; overflow-y: auto; padding-right: .4rem; }
+.lpstep { margin: .7rem 0 .35rem; font-size: 1.1rem; }
+.lchips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.lchip { display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .3rem .35rem; border: 2px solid #d5dbe2; border-radius: 10px; background: #fff; cursor: pointer; min-width: 74px; }
+.lchip small { font-size: .78rem; } .lchip.on { border-color: #1f5fbf; background: #e8f0fc; }
+.logogrid.letters { grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); }
+@media (max-width: 760px) { .lpwrap { grid-template-columns: 1fr; } .lpprev { position: static; } }
+.lpopts .logogrid { max-height: none; overflow: visible; }
+.lchip small, .logopick small { color: #1d2733; }

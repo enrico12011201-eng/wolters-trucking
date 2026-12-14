@@ -366,7 +366,8 @@ function newspaper(p, r) {
   const jams = [0, 1, 2].map(() => `<li><b>${AUTOBAHNEN[Math.floor(vr() * AUTOBAHNEN.length)]}</b> ${VERKEHR_ORTE[Math.floor(vr() * VERKEHR_ORTE.length)]}: ${Math.round(2 + vr() * 18)} km</li>`).join('');
   const horo = [...new Set([dayPick(HOROSKOP, day, 'h1'), dayPick(HOROSKOP, day, 'h2'), dayPick(HOROSKOP, day, 'h3')])];
   const brief = dayPick(LESERBRIEFE, day, 'lb'), rast = dayPick(RASTPLATZ, day, 'rp');
-  const mg = hashStr('mg' + day) % 100 < 45 ? dayPick(MORGENGOLD, day, 'mgold') : null;
+  const mg = dayPick(MORGENGOLD, day, 'mgold');
+  const X = typeof paperMore === 'function' ? paperMore(p, day) : null;
 
   // Aufmacher: wichtigste eigene Meldung, sonst Politik
   let photo = '', caption = '', leadHead, leadText, leadKick, leadPlay = '';
@@ -419,14 +420,16 @@ function newspaper(p, r) {
       </aside>
     </div>
     ${calls.length ? `<div class="pcalls">${calls.map(m => `<div class="callnote"><b>📞 Telefonnotiz</b><p>${esc(m.text.replace(/^📞\s*/, ''))}</p></div>`).join('')}</div>` : ''}
-    <div class="pextra ${mg ? 'with-mg' : 'no-mg'}">
-      ${mg ? `<div class="box mgold"><div class="kicker">🥐 Wirtschaft · Morgengold</div><h4>${esc(mg[0])}</h4><p>${esc(mg[1])}</p></div>` : ''}
+    <div class="pextra with-mg">
+      <div class="box mgold"><div class="kicker">🥐 Wirtschaft · Morgengold</div><h4>${esc(mg[0])}</h4><p>${esc(mg[1])}</p>
+        ${X ? `<div class="mgbr">🥖 <b>Brötchen des Tages:</b> ${esc(X.broetchen[0])} – ${esc(X.broetchen[1])}.</div>` : ''}</div>
       <div class="box rast"><b>🍽️ Rastplatz-Test</b><br><i>${esc(rast[0])}</i><br><span class="stars">${'★'.repeat(rast[1])}${'☆'.repeat(5 - rast[1])}</span><br>${esc(rast[2])}</div>
       <div class="box horo"><b>🔮 Fahrer-Horoskop</b>${horo.map(h => `<p><b>${h[0]}:</b> ${esc(h[1])}</p>`).join('')}</div>
     </div>
+    ${X ? paperMoreHtml(X, mg) : ''}
     <div class="pfoot">
       <div class="box hist"><b>📜 ${histTxt}</b><br>${hist.t}</div>
-      <div class="box witz"><b>😄 Witz des Tages</b><br>${witz}</div>
+      <div class="box witz"><b>😄 Witze des Tages</b><p>${witz}</p>${X && X.witz2 !== witz ? `<p class="w2">${X.witz2}</p>` : ''}</div>
       <div class="box brief"><b>✉️ Leserbrief</b><br>„${esc(brief[1])}“<br><small>– ${esc(brief[0])}</small></div>
       <div class="box ads"><b>Kleinanzeigen</b>${ads.map(a => `<p>${a}</p>`).join('')}</div>
     </div></div>`;
