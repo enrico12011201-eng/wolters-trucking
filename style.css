@@ -787,12 +787,12 @@ svg.logo { flex: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); vertical-
 .paperthrow .roll:focus { outline: none; }
 
 /* =========== Titelbild =========== */
-.card.title-hero { position: relative; padding: 0; overflow: hidden; border-radius: 18px; aspect-ratio: 12 / 5; min-height: 22rem; background: #f59a63; color: #fff; box-shadow: 0 14px 34px rgba(31,58,90,.28); }
+.card.title-hero { position: relative; padding: 0; overflow: hidden; border-radius: 18px; min-height: 22rem; display: flex; align-items: center; background: #f59a63; color: #fff; box-shadow: 0 14px 34px rgba(31,58,90,.28); }
 .title-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; transform-origin: 68% 62%; animation: titleZoom 24s ease-in-out infinite alternate; }
 .title-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(28,30,70,.6) 0%, rgba(40,30,70,.34) 36%, rgba(40,30,70,0) 56%); }
 .title-text { position: relative; z-index: 1; max-width: 40rem; padding: clamp(1.4rem, 4vw, 3rem) clamp(1.4rem, 4vw, 3.2rem); animation: titleIn .9s ease-out both; }
 .title-kicker { display: inline-block; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; font-size: .95rem; background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35); padding: .3rem .8rem; border-radius: 99px; backdrop-filter: blur(3px); }
-.title-hero h1 { font-size: clamp(2.6rem, 6vw, 4.6rem); line-height: 1.02; margin: .6rem 0 .5rem; text-shadow: 0 3px 14px rgba(20,10,40,.55); letter-spacing: -.01em; }
+.title-hero h1 { font-size: clamp(2.4rem, 5vw, 3.8rem); line-height: 1.02; margin: .6rem 0 .5rem; text-shadow: 0 3px 14px rgba(20,10,40,.55); letter-spacing: -.01em; }
 .title-hero h1 span { color: #ffb347; }
 .title-hero p { font-size: clamp(1.1rem, 1.6vw, 1.35rem); max-width: 30rem; margin: 0 0 1.3rem; text-shadow: 0 2px 8px rgba(20,10,40,.6); }
 .title-btns { display: flex; flex-wrap: wrap; gap: .8rem; }
