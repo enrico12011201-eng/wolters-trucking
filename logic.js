@@ -219,7 +219,7 @@ function tripPlan(p, t, o) {
   const empty = distKm(t.city, o.from), loaded = o.km, total = empty + loaded;
   const arrive = arrivalDay(total, T, d, G.day);
   const days = arrive - G.day;
-  const fuelL = total * T.cons * fuelFactor(d) / 100;
+  const fuelL = total * T.cons * fuelFactor(d) * motorFactor(t) / 100;
   const fuelCost = fuelL * G.diesel;
   const maut = total * T.maut * G.mautFactor;
   const wage = d ? d.wage / 30 * days : 0;
@@ -313,6 +313,7 @@ function processDay() {
     contractDay(p);
     lemonCheck(p);
     weatherHits(p, travelDay);
+    defectDay(p, travelDay);
     dailyEvent(p);          // vor der Fahrt, damit Stau & Co. die heutige Fahrt treffen
     moveTrucks(p, travelDay);
     smallDecision(p);
@@ -352,7 +353,7 @@ function moveTrucks(p, travelDay) {
       let step = Math.min(km, leg.km - leg.done);
       // Diesel: Wer voll losgefahren ist und eine sehr lange Strecke hat, tankt an der Autobahn nach.
       // Wer NICHT vollgetankt hat, bleibt liegen, wenn der Tank leer ist.
-      const cons = T.cons * fuelFactor(d);
+      const cons = T.cons * fuelFactor(d) * motorFactor(t);
       let need = step * cons / 100, dry = false;
       if (t.fuel < need) {
         if (t.fullStart) autohof += refuelTruck(p, t, 1.12);
@@ -472,6 +473,97 @@ function driverQuits(p, d, text, anim = null) {
 }
 
 // ---------- Ereignisse ----------
+// Anim-Daten für Filmchen: mit LKW (tAn) oder mit der eigenen Spielfigur (meAnim)
+const tAn = (p, t, k, x = {}) => ({ k, t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}), ...x });
+const meAnim = (p, k, x = {}) => ({ k, d: { fig: typeof lookOf === 'function', look: typeof lookOf === 'function' ? lookOf(p) : null, name: p.name, id: 900 + p.id, g: 'm', age: 60, mood: 70 }, ...x });
+
+// =====================================================================
+//  Defekte am LKW (sehr selten) und Alarmanlage
+// =====================================================================
+const DEFECTS = {
+  motor: { name: 'Motor läuft unrund (+25 % Diesel)', icon: '🔧', cost: t => round10(TTYPE[t.type].price * 0.025) },
+  fenster: { name: 'Fensterheber kaputt', icon: '🪟', cost: () => 350 },
+  klima: { name: 'Klimaanlage und Heizung kaputt', icon: '🌡️', cost: () => 900 },
+  licht: { name: 'Scheinwerfer kaputt', icon: '💡', cost: () => 180 },
+};
+const ALARM_PRICE = 1000;
+const motorFactor = t => t && t.defect && t.defect.motor ? 1.25 : 1;
+const defectList = t => Object.keys(DEFECTS).filter(k => t.defect && t.defect[k]);
+const defectCost = t => defectList(t).reduce((s, k) => s + DEFECTS[k].cost(t), 0);
+function fixDefects(p, t) { const c = defectCost(t); if (c) pay(p, 'repairs', c); t.defect = {}; return c; }
+const summerDay = day => [5, 6, 7].includes(dateOf(day).getMonth()) || day <= (G.heatUntil || -1);
+const winterDay = day => [11, 0, 1].includes(dateOf(day).getMonth()) || day <= G.winterUntil;
+function defectDay(p, day) {
+  for (const t of p.trucks) {
+    if (t.status !== 'unterwegs' || !t.job || t.waitDays > 0) continue;
+    const d = driverOf(p, t), D = t.defect || (t.defect = {});
+    // Folgen der Defekte, die schon da sind
+    if (D.motor && chance(0.01)) { severeMotor(p, t); continue; }
+    if (D.fenster && summerDay(day) && d && chance(0.12)) {
+      const r = Math.random(), an = { k: 'schwitzen', d: driverAnim(d) };
+      if (r < 0.4) { d.mood = clamp(d.mood - 8, 0, 100); msg(p, `🥵 Bei ${t.name} geht das Fenster nicht auf – ${d.name} schwitzt im Führerhaus und hat schlechte Laune. (Fensterheber in der Werkstatt reparieren lassen!)`, 'warn', an); }
+      else if (r < 0.8) { t.slow = Math.max(t.slow || 0, 0.3); msg(p, `🥵 Hitze im Führerhaus von ${t.name}: Das Fenster klemmt, ${d.name} muss viele Pausen machen und kommt langsamer voran.`, 'warn', an); }
+      else { t.waitDays = Math.max(t.waitDays || 0, 1); d.mood = clamp(d.mood - 5, 0, 100); msg(p, `🥵 ${d.name} ist im heißen Führerhaus von ${t.name} der Kreislauf weggesackt! ${pron(d).er.replace(/^./, c => c.toUpperCase())} muss einen Tag Pause machen. (Der Fensterheber ist kaputt.)`, 'bad', an); }
+    }
+    if (D.klima && winterDay(day) && d && chance(0.12)) {
+      if (chance(0.3) && !(t.temp > 0) && !p.pending.some(e => e.ev === 'krank')) {
+        const days = rint(2, 4), cost = days * TEMP_DAY;
+        t.waitDays = Math.max(t.waitDays || 0, 1);
+        p.pending.push({ ev: 'krank', ctx: { did: d.id, tid: t.id, days, cost }, title: '🤧 Erkältet!',
+          text: `Die Heizung von ${t.name} ist kaputt – ${d.name} hat so gefroren, dass ${pron(d).er} jetzt erkältet ist und ${days} Tage ausfällt.`,
+          options: [`Aushilfe für ${days} Tage holen (${eur(cost)})`, `Warten, bis ${pron(d).er} gesund ist`], anim: { k: 'frieren', d: driverAnim(d), bubble: 'Hatschi! Mir ist so kalt …' } });
+      } else { d.mood = clamp(d.mood - 8, 0, 100); msg(p, `🥶 Die Heizung von ${t.name} ist kaputt – ${d.name} friert im Führerhaus und ist unglücklich. (In der Werkstatt reparieren lassen!)`, 'warn', { k: 'frieren', d: driverAnim(d) }); }
+    }
+    if (D.licht) {
+      if (chance(0.002)) { totalLoss(p, t); continue; }
+      if (chance(0.07)) { const fine = rint(4, 9) * 10; pay(p, 'fines', fine); msg(p, `👮 Die Polizei hat ${t.name} angehalten: Ein Scheinwerfer ist kaputt! Bußgeld ${eur(fine)}. (In der Werkstatt reparieren lassen!)`, 'bad', tAn(p, t, 'licht')); }
+    }
+    // neuer Defekt – sehr selten, bei schlechtem Zustand etwas öfter
+    if (!chance(0.0025 + (100 - t.cond) / 100 * 0.006)) continue;
+    const k = pickWeighted(['motor', 'fenster', 'klima', 'licht'].filter(x => !D[x]), x => ({ motor: 3, fenster: 2.5, klima: 2.5, licht: 2 })[x]);
+    if (!k) continue;
+    if (k === 'motor' && chance(0.4)) { severeMotor(p, t); continue; }
+    D[k] = 1;
+    const texts = {
+      motor: [`🔧 Der Motor von ${t.name} läuft plötzlich unrund und qualmt! Er fährt noch, braucht aber 25 % mehr Diesel. Am besten bald in die Werkstatt.`, tAn(p, t, 'qualm')],
+      fenster: [`🪟 Bei ${t.name} ist der Fensterheber kaputt – das Fenster geht nicht mehr auf.${summerDay(day) ? ' Bei der Hitze wird es im Führerhaus sehr heiß!' : ' Im Sommer wird das im Führerhaus sehr heiß.'}`, tAn(p, t, 'defekt', { part: 'fenster' })],
+      klima: [`🌡️ Bei ${t.name} sind Klimaanlage und Heizung ausgefallen.${winterDay(day) ? ' Bei der Kälte friert der Fahrer!' : ' Im Winter friert der Fahrer dann.'}`, tAn(p, t, 'defekt', { part: 'klima' })],
+      licht: [`💡 Bei ${t.name} ist ein Scheinwerfer kaputt gegangen. Damit droht ein Bußgeld von der Polizei – und nachts ist es gefährlich!`, tAn(p, t, 'defekt', { part: 'licht' })],
+    };
+    msg(p, texts[k][0] + ' Reparieren: im Fuhrpark, wenn der LKW frei ist.', 'warn', texts[k][1]);
+  }
+}
+function severeMotor(p, t) {
+  const T = TTYPE[t.type], tow = round10(T.price * 0.06), mobile = round10(tow * 1.4);
+  if (t.defect) t.defect.motor = 0;
+  t.waitDays = Math.max(t.waitDays || 0, 1);
+  p.pending.push({ ev: 'motorschaden', ctx: { tid: t.id, tow, mobile }, title: '🔧 Motorschaden!',
+    text: `Der Motor von ${t.name} ist kaputt – der LKW steht am Straßenrand und kommt nicht weiter. Was soll passieren?`,
+    options: [`Abschleppen und in der Werkstatt reparieren (${eur(tow)}, LKW steht 3 Tage)`, `Mobilen Pannendienst holen (${eur(mobile)}, nur 1 Tag)`], anim: tAn(p, t, 'panne') });
+}
+function totalLoss(p, t) {
+  const d = driverOf(p, t), o = t.job && t.job.order;
+  if (d) d.mood = clamp(d.mood - 10, 0, 100);
+  p.rep = clamp(p.rep - 4, 0, 100);
+  if (p.insured) {
+    pay(p, 'repairs', 1000); t.cond = 100; t.defect = {}; t.waitDays = (t.waitDays || 0) + 5;
+    msg(p, `💥 Nachts mit kaputtem Scheinwerfer: ${t.name} hat ein Hindernis zu spät gesehen – Totalschaden! ${d ? d.name + ' ist zum Glück unverletzt. ' : ''}Weil Sie versichert sind, bekommen Sie einen Ersatz-LKW (Selbstbeteiligung 1.000 €). Die Ladung kommt 5 Tage später an.`, 'bad', tAn(p, t, 'totalschaden'));
+    return;
+  }
+  if (d) d.truckId = null;
+  p.trucks = p.trucks.filter(x => x !== t);
+  msg(p, `💥 Nachts mit kaputtem Scheinwerfer: ${t.name} hat ein Hindernis zu spät gesehen – Totalschaden! ${d ? d.name + ' ist zum Glück unverletzt. ' : ''}Ohne Versicherung ist der LKW verloren${o ? ` – und die Ladung für ${o.firm} auch` : ''}.`, 'bad', tAn(p, t, 'totalschaden'));
+}
+function alarmScare(p, t, diesel) {
+  msg(p, `🚨 Nachts wollte ein Dieb ${diesel ? `Diesel aus ${t.name} abzapfen` : `die Plane von ${t.name} aufschlitzen`} – aber die Alarmanlage hat sofort losgeheult und geblinkt! Der Dieb ist weggerannt, es fehlt nichts.`, 'good', tAn(p, t, 'alarm', { diesel }));
+}
+function buyAlarm(p, t) { if (t.alarm || p.cash < ALARM_PRICE) return false; pay(p, 'repairs', ALARM_PRICE); t.alarm = true; logNow(p, `${t.name} hat eine Alarmanlage bekommen (${eur(ALARM_PRICE)}).`); return true; }
+function repairDefects(p, t) {
+  const motor = t.defect && t.defect.motor, c = fixDefects(p, t);
+  if (motor) { t.status = 'werkstatt'; t.workshop = 1; }
+  logNow(p, `${t.name}: Defekte repariert (${eur(c)}).`); return c;
+}
+
 function newsAll(text, type = 'info', anim = null) { for (const p of activePlayers()) msg(p, '📰 ' + text, type, anim); }
 
 function globalEvents(date) {
@@ -481,25 +573,26 @@ function globalEvents(date) {
     newsAll(`Wintereinbruch! Schnee und Glätte – bis ${fmtDate(G.winterUntil)} kommen alle LKWs nur langsam voran.`, 'warn', { k: 'winter', t: 'sz' });
   }
   if (chance(0.006)) {
-    if (chance(0.5)) { G.diesel *= 1.15; newsAll(`Ölpreis steigt stark – Diesel kostet jetzt ${G.diesel.toFixed(2).replace('.', ',')} € pro Liter.`, 'warn'); }
-    else { G.diesel *= 0.88; newsAll(`Diesel wird billiger – nur noch ${G.diesel.toFixed(2).replace('.', ',')} € pro Liter.`, 'good'); }
+    const from = G.diesel;
+    if (chance(0.5)) { G.diesel *= 1.15; newsAll(`Ölpreis steigt stark – Diesel kostet jetzt ${G.diesel.toFixed(2).replace('.', ',')} € pro Liter.`, 'warn', { k: 'oelpreis', up: true, from, to: G.diesel }); }
+    else { G.diesel *= 0.88; newsAll(`Diesel wird billiger – nur noch ${G.diesel.toFixed(2).replace('.', ',')} € pro Liter.`, 'good', { k: 'oelpreis', up: false, from, to: G.diesel }); }
   }
-  if (chance(0.0015)) { G.mautFactor *= 1.1; newsAll('Die Regierung erhöht die LKW-Maut um 10 %.', 'warn'); }
+  if (chance(0.0015)) { G.mautFactor *= 1.1; newsAll('Die Regierung erhöht die LKW-Maut um 10 %.', 'warn', { k: 'maut' }); }
   if ((!G.boom || G.day > G.boom.until) && chance(0.02)) {
     const c = pick(CITIES);
     G.boom = { city: c.id, until: G.day + 7 };
-    newsAll(`Große Messe in ${c.name}! Eine Woche lang gibt es dort mehr und besser bezahlte Aufträge.`, 'good');
+    newsAll(`Große Messe in ${c.name}! Eine Woche lang gibt es dort mehr und besser bezahlte Aufträge.`, 'good', { k: 'messe' });
   }
   // Sturm: einen Tag lang kommen alle LKWs schlecht voran
   if (chance(mon >= 9 || mon <= 2 ? 0.014 : 0.006)) {
     for (const p of activePlayers()) for (const t of enRoute(p)) t.slow = Math.max(t.slow || 0, 0.6);
     G.stormDay = G.day;
-    newsAll(`🌪️ Sturmwarnung! Orkanböen auf den Autobahnen – LKWs müssen heute langsam fahren. Einige Brücken sind für LKWs gesperrt.`, 'warn');
+    newsAll(`🌪️ Sturmwarnung! Orkanböen auf den Autobahnen – LKWs müssen heute langsam fahren. Einige Brücken sind für LKWs gesperrt.`, 'warn', { k: 'sturm' });
   }
   // Hitzewelle im Sommer: Reifen und Motoren leiden
   if (mon >= 5 && mon <= 7 && G.day > (G.heatUntil || -1) && chance(0.03)) {
     G.heatUntil = G.day + rint(3, 6);
-    newsAll(`🥵 Hitzewelle bis ${fmtDate(G.heatUntil)}! Über 35 Grad – Reifen und Motoren nutzen sich schneller ab.`, 'warn');
+    newsAll(`🥵 Hitzewelle bis ${fmtDate(G.heatUntil)}! Über 35 Grad – Reifen und Motoren nutzen sich schneller ab.`, 'warn', { k: 'hitze' });
   }
   // Hochwasser oder Streik: eine Stadt ist ein paar Tage gesperrt
   G.blocked = (G.blocked || []).filter(b => b.until >= G.day);
@@ -511,13 +604,13 @@ function globalEvents(date) {
       if (leg.to === c.id || leg.from === c.id) { const extra = rint(6, 15) * 10; leg.km += extra; msg(p, `🌊 ${t.name} muss wegen Hochwasser bei ${c.name} einen großen Umweg fahren (+${extra} km).`, 'warn'); }
     }
     G.orders = G.orders.filter(o => o.owner !== null || (o.from !== c.id && o.to !== c.id));
-    newsAll(`🌊 Hochwasser in ${c.name}! Straßen überflutet – bis ${fmtDate(G.blocked[G.blocked.length - 1].until)} gibt es keine Aufträge von und nach ${c.name}.`, 'bad');
+    newsAll(`🌊 Hochwasser in ${c.name}! Straßen überflutet – bis ${fmtDate(G.blocked[G.blocked.length - 1].until)} gibt es keine Aufträge von und nach ${c.name}.`, 'bad', { k: 'flut' });
   }
   if (G.blocked.length < 2 && chance(0.004)) {
     const c = pick(blockable()); if (!c) return;
     G.blocked.push({ city: c.id, until: G.day + rint(3, 5), why: 'streik' });
     G.orders = G.orders.filter(o => o.owner !== null || (o.from !== c.id && o.to !== c.id));
-    newsAll(`✊ Streik! Die Lagerarbeiter in ${c.name} legen die Arbeit nieder – bis ${fmtDate(G.blocked[G.blocked.length - 1].until)} keine neuen Aufträge von und nach ${c.name}.`, 'warn');
+    newsAll(`✊ Streik! Die Lagerarbeiter in ${c.name} legen die Arbeit nieder – bis ${fmtDate(G.blocked[G.blocked.length - 1].until)} keine neuen Aufträge von und nach ${c.name}.`, 'warn', { k: 'streik' });
   }
 }
 // nie die Heimatstadt eines Spielers oder eine Stadt, in der ein freier LKW wartet
@@ -600,12 +693,14 @@ const EVENTS = [
     } },
   { id: 'diebstahl', w: p => loadedRoute(p).length * 0.4, run(p) {
       const t = pick(loadedRoute(p)); const o = t.job.order;
+      if (t.alarm) { alarmScare(p, t, false); return; }
       if (p.insured) { pay(p, 'other', 500); msg(p, `🔪 Nachts wurde die Plane von ${t.name} aufgeschlitzt und Ladung gestohlen. Die Versicherung zahlt – Selbstbeteiligung 500 €.`, 'bad', { k: 'diebstahl', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) }); }
       else { const loss = round10(o.pay * rnd(0.3, 0.6)); pay(p, 'other', loss); msg(p, `🔪 Nachts wurde die Plane von ${t.name} aufgeschlitzt und Ladung gestohlen. Ohne Versicherung müssen Sie ${eur(loss)} Schadenersatz zahlen.`, 'bad', { k: 'diebstahl', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) }); }
       p.rep = clamp(p.rep - 2, 0, 100);
     } },
   { id: 'dieselklau', w: p => p.trucks.filter(t => t.fuel > TTYPE[t.type].tank * 0.3).length * 0.25, run(p) {
       const t = pick(p.trucks.filter(t => t.fuel > TTYPE[t.type].tank * 0.3)); const lost = Math.round(t.fuel * rnd(0.5, 0.9));
+      if (t.alarm) { alarmScare(p, t, true); return; }
       t.fuel -= lost;
       msg(p, `⛽ Dieseldiebe! Aus dem Tank von ${t.name} wurden nachts ${lost} Liter abgezapft (Wert ca. ${eur(lost * G.diesel)}).`, 'bad', { k: 'dieselklau', t: t.type, ...(typeof tAnim === 'function' ? tAnim(p, t) : {}) });
     } },
@@ -627,27 +722,28 @@ const EVENTS = [
       const o = makeOrder(from, { cargo: pick(T.cargo), maxCap: T.cap, bonus: 1.6, owner: p.id });
       o.offerUntil = G.day + 3;
       G.orders.push(o);
-      msg(p, `⭐ ${o.firm} bietet Ihnen einen Sonderauftrag an: ${CARGO[o.cargo].name} von ${CITY[o.from].name} nach ${CITY[o.to].name} für ${eur(o.pay)}! Nur für Sie, gültig bis ${fmtDate(o.offerUntil)} (siehe „Aufträge“).`, 'good');
+      msg(p, `⭐ ${o.firm} bietet Ihnen einen Sonderauftrag an: ${CARGO[o.cargo].name} von ${CITY[o.from].name} nach ${CITY[o.to].name} für ${eur(o.pay)}! Nur für Sie, gültig bis ${fmtDate(o.offerUntil)} (siehe „Aufträge“).`, 'good', meAnim(p, 'anruf'));
     } },
   { id: 'steuer', w: p => G.day > 90 ? 0.2 : 0, run(p) {
-      if (chance(0.55)) { msg(p, '🧾 Das Finanzamt war zur Prüfung da. Alles in bester Ordnung!', 'good'); return; }
+      if (chance(0.55)) { msg(p, '🧾 Das Finanzamt war zur Prüfung da. Alles in bester Ordnung!', 'good', meAnim(p, 'steuer')); return; }
       const amount = round10(500 + Math.max(0, p.cash) * rnd(0.01, 0.04)); pay(p, 'other', amount);
-      msg(p, `🧾 Steuerprüfung: Das Finanzamt verlangt eine Nachzahlung von ${eur(amount)}.`, 'bad');
+      msg(p, `🧾 Steuerprüfung: Das Finanzamt verlangt eine Nachzahlung von ${eur(amount)}.`, 'bad', meAnim(p, 'steuer', { bubble: 'So eine Nachzahlung?!' }));
     } },
   { id: 'tuev', w: p => p.trucks.length * 0.15, run(p) {
       const t = pick(p.trucks); const T = TTYPE[t.type]; let cost = rint(16, 32) * 10;
       let text = `🔍 ${t.name} war bei der Hauptuntersuchung (TÜV): ${eur(cost)}.`;
-      if (t.cond < 45) { const extra = round10(T.price * 0.01); cost += extra; t.cond = Math.max(t.cond, 60); text += ` Es gab Mängel, die sofort behoben werden mussten: weitere ${eur(extra)}.`; }
-      pay(p, 'repairs', cost); msg(p, text, t.cond < 45 ? 'bad' : 'info');
+      const bad = t.cond < 45;
+      if (bad) { const extra = round10(T.price * 0.01); cost += extra; t.cond = Math.max(t.cond, 60); text += ` Es gab Mängel, die sofort behoben werden mussten: weitere ${eur(extra)}.`; }
+      pay(p, 'repairs', cost); msg(p, text, bad ? 'bad' : 'info', tAn(p, t, 'tuev', { ok: !bad }));
     } },
   { id: 'zeitung', w: p => p.rep >= 40 ? 0.25 : 0, run(p) {
       p.rep = clamp(p.rep + 5, 0, 100);
-      msg(p, '📰 Die Lokalzeitung berichtet freundlich über Ihre Spedition. Ihr Ruf steigt!', 'good');
+      msg(p, '📰 Die Lokalzeitung berichtet freundlich über Ihre Spedition. Ihr Ruf steigt!', 'good', meAnim(p, 'presse'));
     } },
   { id: 'auszeichnung', w: p => p.rep >= 75 ? 0.15 : 0, run(p) {
       earn(p, 2000);
       p.rep = clamp(p.rep + 3, 0, 100);
-      msg(p, '🏅 Ihre Firma wurde zur „Spedition des Monats“ gewählt! Preisgeld: 2.000 €.', 'good');
+      msg(p, '🏅 Ihre Firma wurde zur „Spedition des Monats“ gewählt! Preisgeld: 2.000 €.', 'good', meAnim(p, 'pokal'));
     } },
   { id: 'rahmen', w: p => p.trucks.length && !(p.contracts || []).some(c => c.left > 0) && !p.pending.some(e => e.ev === 'rahmen') ? 0.12 : 0, run(p) {
       const t = pick(p.trucks), T = TTYPE[t.type], cargo = pick(T.cargo);
@@ -656,7 +752,7 @@ const EVENTS = [
       const ctx = { firm, from: tpl.from, to: tpl.to, cargo, weight: tpl.weight, pay: tpl.pay, weeks, penalty: round10(tpl.pay * 0.5) };
       p.pending.push({ ev: 'rahmen', ctx, title: '📋 Angebot: Rahmenvertrag',
         text: `${firm} möchte ${weeks} Wochen lang jede Woche ${CARGO[cargo].name} (${num(tpl.weight)} t) von ${CITY[tpl.from].name} nach ${CITY[tpl.to].name} bringen lassen – für ${eur(tpl.pay)} pro Fahrt. Wird eine Woche nicht übernommen, kostet das ${eur(ctx.penalty)} Strafe. Wer alles schafft, bekommt am Ende einen Treuebonus.`,
-        options: ['Ja, Vertrag unterschreiben', 'Nein, danke'] });
+        options: ['Ja, Vertrag unterschreiben', 'Nein, danke'], anim: meAnim(p, 'vertrag', { bubble: 'Ein Rahmenvertrag?' }) });
     } },
   // ---------- Gute Nachrichten ----------
   { id: 'fundgeld', w: p => workingDrivers(p).length ? 0.15 : 0, run(p) {
@@ -668,7 +764,7 @@ const EVENTS = [
   { id: 'stammkunde', w: p => p.stats.deliveries >= 8 ? 0.25 : 0, run(p) {
       const firm = pick(pick(Object.values(CARGO)).firms), bonus = rint(5, 15) * 100;
       earn(p, bonus);
-      msg(p, `🤝 Ihr Stammkunde ${firm} ist sehr zufrieden mit Ihnen und zahlt einen Treuebonus von ${eur(bonus)}!`, 'good');
+      msg(p, `🤝 Ihr Stammkunde ${firm} ist sehr zufrieden mit Ihnen und zahlt einen Treuebonus von ${eur(bonus)}!`, 'good', meAnim(p, 'lob'));
     } },
   { id: 'held', w: p => enRoute(p).filter(t => driverOf(p, t)).length * 0.12, run(p) {
       const t = pick(enRoute(p).filter(t => driverOf(p, t))), d = driverOf(p, t);
@@ -680,18 +776,18 @@ const EVENTS = [
       const t = pick(loadedRoute(p).filter(t => ['lebens', 'tk'].includes(t.job.order.cargo))), cost = rint(30, 70) * 10;
       p.pending.push({ ev: 'kuehlung', ctx: { tid: t.id, oid: t.job.order.id, cost }, title: '🥶 Kühlung ausgefallen',
         text: `Bei ${t.name} ist das Kühlaggregat ausgefallen! Die Ladung (${CARGO[t.job.order.cargo].name}) wird langsam warm.`,
-        options: [`Notdienst rufen (${eur(cost)}, kostet etwas Zeit)`, 'Weiterfahren und hoffen'] });
+        options: [`Notdienst rufen (${eur(cost)}, kostet etwas Zeit)`, 'Weiterfahren und hoffen'], anim: tAn(p, t, 'kuehlung') });
     } },
   { id: 'lagervoll', w: p => loadedRoute(p).filter(t => { const l = t.job.legs[t.job.leg]; return l.km - l.done < TTYPE[t.type].kmDay; }).length * 0.35, run(p) {
       const t = pick(loadedRoute(p).filter(t => { const l = t.job.legs[t.job.leg]; return l.km - l.done < TTYPE[t.type].kmDay; }));
       t.waitDays += 1;
-      msg(p, `📦 Das Lager von ${t.job.order.firm} in ${CITY[t.job.order.to].name} ist voll! ${t.name} kann erst einen Tag später entladen.`, 'warn');
+      msg(p, `📦 Das Lager von ${t.job.order.firm} in ${CITY[t.job.order.to].name} ist voll! ${t.name} kann erst einen Tag später entladen.`, 'warn', tAn(p, t, 'lager'));
     } },
   // ---------- Fahrer mit Charakter ----------
   { id: 'verfahren', w: p => enRoute(p).filter(t => (driverOf(p, t) || {}).skill <= 3).length * 0.4, run(p) {
       const t = pick(enRoute(p).filter(t => (driverOf(p, t) || {}).skill <= 3)), d = driverOf(p, t), extra = rint(3, 8) * 10;
       t.job.legs[t.job.leg].km += extra;
-      msg(p, `🗺️ ${d.name} hat sich verfahren – ${pick(['das Navi wollte unbedingt über einen Feldweg', 'die Ausfahrt war plötzlich vorbei', 'ein Umleitungsschild zeigte in die falsche Richtung'])}. Umweg: ${extra} km.`, 'warn');
+      msg(p, `🗺️ ${d.name} hat sich verfahren – ${pick(['das Navi wollte unbedingt über einen Feldweg', 'die Ausfahrt war plötzlich vorbei', 'ein Umleitungsschild zeigte in die falsche Richtung'])}. Umweg: ${extra} km.`, 'warn', tAn(p, t, 'verfahren'));
     } },
   { id: 'verschlafen', w: p => enRoute(p).filter(t => driverOf(p, t)).length * 0.3, run(p) {
       const t = pick(enRoute(p).filter(t => driverOf(p, t))), d = driverOf(p, t);
@@ -703,8 +799,8 @@ const EVENTS = [
       const o = pick(G.orders.filter(o => o.owner === p.id && o.special && o.offerUntil >= G.day));
       const r = pick(activePlayers().filter(q => q !== p));
       o.owner = r.id; o.offerUntil = Math.max(o.offerUntil, G.day + 2);
-      msg(p, `😠 ${r.name} hat Ihnen den Sonderauftrag von ${o.firm} weggeschnappt (${CITY[o.from].name} → ${CITY[o.to].name}, ${eur(o.pay)})! Sie waren zu langsam.`, 'bad');
-      msg(r, `😎 ${o.firm} wechselt zu Ihnen! ${p.name} war zu langsam – Sie bekommen den Sonderauftrag ${CITY[o.from].name} → ${CITY[o.to].name} für ${eur(o.pay)} (siehe „Aufträge“).`, 'good');
+      msg(p, `😠 ${r.name} hat Ihnen den Sonderauftrag von ${o.firm} weggeschnappt (${CITY[o.from].name} → ${CITY[o.to].name}, ${eur(o.pay)})! Sie waren zu langsam.`, 'bad', meAnim(p, 'kundeweg'));
+      msg(r, `😎 ${o.firm} wechselt zu Ihnen! ${p.name} war zu langsam – Sie bekommen den Sonderauftrag ${CITY[o.from].name} → ${CITY[o.to].name} für ${eur(o.pay)} (siehe „Aufträge“).`, 'good', meAnim(r, 'anruf', { bubble: 'Den Auftrag nehme ich gern!' }));
     } },
   { id: 'gemeinsam', w: p => activePlayers().length > 1 && p.trucks.length ? 0.15 : 0, run(p) {
       const r = pick(activePlayers().filter(q => q !== p && q.trucks.length)); if (!r) return;
@@ -714,7 +810,7 @@ const EVENTS = [
       b.firm = a.firm; a.offerUntil = b.offerUntil = G.day + 4;
       G.orders.push(a, b);
       for (const [x, y, o] of [[p, r, a], [r, p, b]])
-        msg(x, `🤝 Großauftrag für zwei Firmen! ${a.firm} braucht so viel ${CARGO[cargo].name} in ${CITY[to].name}, dass Sie und ${y.name} gemeinsam liefern sollen. Ihr Teil: ab ${CITY[o.from].name} für ${eur(o.pay)} (siehe „Aufträge“).`, 'good');
+        msg(x, `🤝 Großauftrag für zwei Firmen! ${a.firm} braucht so viel ${CARGO[cargo].name} in ${CITY[to].name}, dass Sie und ${y.name} gemeinsam liefern sollen. Ihr Teil: ab ${CITY[o.from].name} für ${eur(o.pay)} (siehe „Aufträge“).`, 'good', meAnim(x, 'vertrag', { bubble: `Zusammen mit ${y.name}!` }));
     } },
 ];
 
@@ -730,7 +826,7 @@ function workshopScam(p, t) {
   const d = driverOf(p, t);
   p.pending.push({ ev: 'abzocke', ctx: { cost, shop }, title: '🧾 Komische Werkstattrechnung',
     text: `Die ${shop} hat bei ${t.name} ${part} eingebaut und ${eur(cost)} extra abgebucht. ${d ? `${d.name} sagt: „Das alte Teil war völlig in Ordnung – die wollten uns nur abzocken!“` : 'Dabei war das alte Teil völlig in Ordnung!'}`,
-    options: ['Zähneknirschend bezahlen', 'Beschweren und Geld zurückfordern'], anim: d ? { k: 'abzocke', d: driverAnim(d) } : null });
+    options: ['Zähneknirschend bezahlen', 'Beschweren und Geld zurückfordern'], anim: { k: 'abzocke', d: d ? driverAnim(d) : meAnim(p, 'x').d, amount: eur(cost) } });
 }
 
 // Tank leer: LKW bleibt liegen, morgen früh muss entschieden werden
@@ -770,7 +866,8 @@ const CHOICES = {
     if (i !== 0 || !t) return '';
     if (t.status !== 'frei') return `${t.name} ist schon unterwegs – vielleicht beim nächsten Mal.`;
     pay(p, 'repairs', c.cost); t.cond = 100; t.status = 'werkstatt'; t.workshop = 1;
-    return `${t.name} ist heute in der Werkstatt und morgen wieder wie neu.`;
+    const fix = defectCost(t) ? ` Die Defekte werden gleich mit repariert (${eur(fixDefects(p, t))}).` : '';
+    return `${t.name} ist heute in der Werkstatt und morgen wieder wie neu.${fix}`;
   },
   eilig(p, c, i) {
     const t = p.trucks.find(x => x.id === c.tid); if (i !== 0 || !t) return '';
@@ -857,6 +954,11 @@ const CHOICES = {
     if (chance(0.35 + (50 - d.mood) / 150)) { driverQuits(p, d, `${d.name} ist verärgert und kündigt.`); return `${d.name} hat gekündigt.`; }
     d.mood = clamp(d.mood - 15, 0, 100); return `${d.name} ist enttäuscht, bleibt aber.`;
   },
+  motorschaden(p, c, i) {
+    const t = p.trucks.find(x => x.id === c.tid); if (!t) return '';
+    if (i === 0) { pay(p, 'repairs', c.tow); t.waitDays = Math.max(t.waitDays || 0, 3); t.cond = Math.max(t.cond, 90); return `${t.name} wird abgeschleppt und repariert. In 3 Tagen geht es weiter.`; }
+    pay(p, 'repairs', c.mobile); t.waitDays = Math.max(t.waitDays || 0, 1); t.cond = Math.max(t.cond, 80); return `Der Pannendienst kommt sofort. Morgen fährt ${t.name} weiter.`;
+  },
   krank(p, c, i) {
     const d = p.drivers.find(x => x.id === c.did), t = p.trucks.find(x => x.id === c.tid);
     if (i === 0) { pay(p, 'wages', c.cost); if (d) d.absent = c.days; if (t) t.temp = c.days;
@@ -900,31 +1002,31 @@ const SMALL_DECISIONS = [
       const t = pick(zuladungTrucks(p)), bonus = round10(rnd(160, 380)), o = t.job.order;
       p.pending.push({ ev: 'zuladung', ctx: { tid: t.id, bonus }, title: '📦 Noch etwas mitnehmen?',
         text: `Ein Kunde an der Strecke fragt, ob ${t.name} auf dem Weg nach ${CITY[o.to].name} noch eine Kiste mitnehmen kann. Das bringt ${eur(bonus)} extra – aber die Fahrt dauert dann einen Tag länger.`,
-        options: [`Ja, mitnehmen (+${eur(bonus)})`, 'Nein, lieber pünktlich'] });
+        options: [`Ja, mitnehmen (+${eur(bonus)})`, 'Nein, lieber pünktlich'], anim: tAn(p, t, 'zuladung') });
     } },
   { id: 'freitag', w: p => freeDayDrivers(p).length * 0.6, run(p) {
       const d = pick(freeDayDrivers(p)), t = truckOf(p, d), why = pick(['Mein Enkel wird getauft', 'Meine Tochter heiratet', 'Der Monteur kommt wegen der Waschmaschine', 'Mein Kegelverein hat Jubiläum', 'Mein Hund muss zum Tierarzt']);
       p.pending.push({ ev: 'freitag', ctx: { did: d.id }, title: '🙋 Ein Tag frei?',
         text: `${d.name} fragt: „Chef, kann ich heute frei haben? ${why}.“ Dann bleibt ${t.name} heute in ${CITY[t.city].name} stehen.`,
-        options: ['Ja, gerne (LKW steht heute)', 'Nein, wir brauchen Sie heute'], anim: { d: driverAnim(d) } });
+        options: ['Ja, gerne (LKW steht heute)', 'Nein, wir brauchen Sie heute'], anim: { k: 'freitag', d: driverAnim(d) } });
     } },
   { id: 'werbung', w: p => p.cash > 4000 && p.rep < 95 && (G.day - (p.lastAdDay || -99)) > 20 ? 0.7 : 0, run(p) {
       const cost = round10(rnd(500, 1100)), rep = rint(3, 6); p.lastAdDay = G.day;
       p.pending.push({ ev: 'werbung', ctx: { cost, rep }, title: '📣 Anzeige im Brummi-Boten?',
         text: `Die Zeitung bietet Ihnen eine große Anzeige für ${eur(cost)} an. Dann kennen mehr Kunden Ihre Spedition – das verbessert den Ruf (und gute Firmen zahlen mehr).`,
-        options: [`Ja, Anzeige schalten (${eur(cost)})`, 'Nein, zu teuer'] });
+        options: [`Ja, Anzeige schalten (${eur(cost)})`, 'Nein, zu teuer'], anim: meAnim(p, 'werbung', { firma: p.company || p.name }) });
     } },
   { id: 'durchsicht', w: p => p.trucks.filter(t => t.status === 'frei' && t.cond < 88).length * 0.8, run(p) {
       const t = pick(p.trucks.filter(t => t.status === 'frei' && t.cond < 88)), cost = Math.max(80, round10(repairCost(t) * 0.55));
       p.pending.push({ ev: 'durchsicht', ctx: { tid: t.id, cost }, title: '🔧 Werkstatt-Angebot',
         text: `Die Werkstatt in ${CITY[t.city].name} hat heute Zeit: ${t.name} (Zustand ${Math.round(t.cond)} %) bekommt eine Durchsicht zum halben Preis – ${eur(cost)} statt ${eur(repairCost(t))}. Der LKW steht dafür heute.`,
-        options: [`Ja, durchsehen lassen (${eur(cost)})`, 'Nein, heute wird gefahren'] });
+        options: [`Ja, durchsehen lassen (${eur(cost)})`, 'Nein, heute wird gefahren'], anim: tAn(p, t, 'werkstatt') });
     } },
   { id: 'eilig', w: p => p.trucks.filter(t => truckReady(p, t)).length * 0.8, run(p) {
       const t = pick(p.trucks.filter(t => truckReady(p, t))), T = TTYPE[t.type], firm = pick(CARGO[pick(T.cargo)].firms);
       p.pending.push({ ev: 'eilig', ctx: { tid: t.id, city: t.city, firm }, title: '☎️ Eiliger Anruf',
         text: `${firm} ruft an: „Wir haben in ${CITY[t.city].name} eine dringende Ladung – heute noch! Wir zahlen gut.“ ${t.name} steht gerade dort.`,
-        options: ['Angebot ansehen', 'Nein, danke'] });
+        options: ['Angebot ansehen', 'Nein, danke'], anim: meAnim(p, 'anruf', { bubble: 'Heute noch? Mal sehen …' }) });
     } },
 ];
 const zuladungTrucks = p => loadedRoute(p).filter(t => { const l = t.job.legs[t.job.leg]; return l.km - l.done > 60 && !t.waitDays; });
@@ -1130,24 +1232,24 @@ function holidayDay(date) {
     const big = round10(300 + 120 * p.drivers.length), small = round10(40 * p.drivers.length);
     p.pending.push({ ev: 'weihnachtsfeier', ctx: { big, small }, title: '🎄 Weihnachtsfeier',
       text: `Bald ist Weihnachten! Ihre ${p.drivers.length} Fahrer fragen, ob es dieses Jahr eine Weihnachtsfeier gibt.`,
-      options: [`Große Feier mit Gänsebraten (${eur(big)})`, `Glühwein im Hof (${eur(small)})`, 'Dieses Jahr keine Feier'] });
+      options: [`Große Feier mit Gänsebraten (${eur(big)})`, `Glühwein im Hof (${eur(small)})`, 'Dieses Jahr keine Feier'], anim: { k: 'weihnacht', d: driverAnim(pick(p.drivers)), bubble: 'Gibt es eine Feier, Chef?' } });
   }
-  if (mon === 11 && dd === 24) newsAll('🎄 Frohe Weihnachten! Die Redaktion des Brummi-Boten wünscht allen Fahrern ruhige Feiertage, leere Autobahnen und Plätzchen ohne Rosinen. Verkehrsminister Schlagloch verschenkt dieses Jahr Gutscheine für Baustellen.', 'good');
-  if (mon === 11 && dd === 31) newsAll('🎆 Silvester! Heute Nacht knallt es überall. Tipp der Redaktion: Raketen bitte nicht aus dem Führerhaus starten. Der Finanzminister zündet traditionell die Wunderkerze – eine einzige, aus Spargründen.', 'info');
-  if (mon === 0 && dd === 1) for (const p of activePlayers()) msg(p, `🥂 Frohes neues Jahr ${date.getFullYear()}! Firmenwert zum Jahresbeginn: ${eur(companyValue(p))}. Auf ein erfolgreiches Jahr!`, 'good');
+  if (mon === 11 && dd === 24) newsAll('🎄 Frohe Weihnachten! Die Redaktion des Brummi-Boten wünscht allen Fahrern ruhige Feiertage, leere Autobahnen und Plätzchen ohne Rosinen. Verkehrsminister Schlagloch verschenkt dieses Jahr Gutscheine für Baustellen.', 'good', { k: 'weihnacht', bubble: 'Frohe Weihnachten!' });
+  if (mon === 11 && dd === 31) newsAll('🎆 Silvester! Heute Nacht knallt es überall. Tipp der Redaktion: Raketen bitte nicht aus dem Führerhaus starten. Der Finanzminister zündet traditionell die Wunderkerze – eine einzige, aus Spargründen.', 'info', { k: 'neujahr', bubble: 'Gleich knallt es!' });
+  if (mon === 0 && dd === 1) for (const p of activePlayers()) msg(p, `🥂 Frohes neues Jahr ${date.getFullYear()}! Firmenwert zum Jahresbeginn: ${eur(companyValue(p))}. Auf ein erfolgreiches Jahr!`, 'good', meAnim(p, 'neujahr'));
   if (sameDate(date, thu)) {
     newsAll('🐰 Ostern steht vor der Tür! Die Osterhasen-Manufaktur Langohr sucht dringend Speditionen für Schokohasen.', 'good');
     for (const p of activePlayers()) if (p.trucks.length) {
       const t = pick(p.trucks), T = TTYPE[t.type];
       const o = makeOrder(t.status === 'frei' ? t.city : p.hq, { cargo: pick(T.cargo), maxCap: T.cap, bonus: 1.7, owner: p.id });
       o.firm = 'Osterhasen-Manufaktur Langohr'; o.offerUntil = G.day + 3; G.orders.push(o);
-      msg(p, `🐰 Osterauftrag! ${o.firm} bietet Ihnen ${eur(o.pay)} für eine Fahrt von ${CITY[o.from].name} nach ${CITY[o.to].name} (siehe „Aufträge“).`, 'good');
+      msg(p, `🐰 Osterauftrag! ${o.firm} bietet Ihnen ${eur(o.pay)} für eine Fahrt von ${CITY[o.from].name} nach ${CITY[o.to].name} (siehe „Aufträge“).`, 'good', meAnim(p, 'ostern'));
     }
   }
   if (G.day > 0 && G.day % 365 === 0) for (const p of activePlayers()) {
     const years = G.day / 365;
     p.rep = clamp(p.rep + 3, 0, 100); for (const d of p.drivers) d.mood = clamp(d.mood + 5, 0, 100);
-    msg(p, `🎂 Ihre Firma ${p.company || p.name} wird ${years} Jahr${years > 1 ? 'e' : ''} alt! Die Fahrer feiern mit Kuchen, Ihr Ruf steigt. Ronny Rabatt schickt einen Präsentkorb – das Haltbarkeitsdatum ist leider abgelaufen.`, 'good');
+    msg(p, `🎂 Ihre Firma ${p.company || p.name} wird ${years} Jahr${years > 1 ? 'e' : ''} alt! Die Fahrer feiern mit Kuchen, Ihr Ruf steigt. Ronny Rabatt schickt einen Präsentkorb – das Haltbarkeitsdatum ist leider abgelaufen.`, 'good', meAnim(p, 'jubilaeum'));
   }
 }
 // nette Momente mit dem Ehepartner, Hochzeitstag, Enkel
@@ -1155,7 +1257,7 @@ function familyExtras(p) {
   const sp = p.spouse;
   if (sp && G.day > sp.since) {
     const age = G.day - sp.since;
-    if (age % 365 === 364) msg(p, `💍 Erinnerung: Morgen ist Ihr Hochzeitstag mit ${sp.name}! Nicht vergessen …`, 'warn');
+    if (age % 365 === 364) msg(p, `💍 Erinnerung: Morgen ist Ihr Hochzeitstag mit ${sp.name}! Nicht vergessen …`, 'warn', { k: 'ehe', d: spouseAnim(sp), bubble: 'Morgen ist doch unser Tag …' });
     if (age % 365 === 0) {
       const cost = round10(rnd(150, 450)), years = age / 365;
       p.pending.push({ ev: 'hochzeitstag', ctx: { cost, years }, title: `💍 ${years}. Hochzeitstag`,
@@ -1179,7 +1281,7 @@ function familyExtras(p) {
     const a = pick(KIDS), b = pick(KIDS.filter(k => k !== a));
     p.pending.push({ ev: 'enkel', ctx: { a, b }, title: '👧👦 Die Enkel sind da!',
       text: `${a} und ${b} sind zu Besuch und wollen unbedingt einmal im großen LKW mitfahren und die Hupe drücken!`,
-      options: ['Eine Runde ums Depot fahren', 'Lieber Eis essen gehen (30 €)'] });
+      options: ['Eine Runde ums Depot fahren', 'Lieber Eis essen gehen (30 €)'], anim: meAnim(p, 'enkel') });
   }
 }
 
@@ -1221,7 +1323,7 @@ function monthWinner() {
   const w = act.reduce((a, b) => b.lastReport.result > a.lastReport.result ? b : a);
   if (w.lastReport.result <= 0) return;
   w.stats.monthWins = (w.stats.monthWins || 0) + 1;
-  newsAll(`🏆 Monatssieger ${w.lastReport.title}: ${w.name} (${w.company || w.name}) mit ${eur(w.lastReport.result)} Gewinn! Der Wanderpokal steht jetzt in ${CITY[w.hq].name}.`, 'good');
+  newsAll(`🏆 Monatssieger ${w.lastReport.title}: ${w.name} (${w.company || w.name}) mit ${eur(w.lastReport.result)} Gewinn! Der Wanderpokal steht jetzt in ${CITY[w.hq].name}.`, 'good', meAnim(w, 'pokal', { bubble: 'Monatssieger!' }));
 }
 function trackDelivery(p, o, amount, late) {
   const s = p.stats;
@@ -1352,7 +1454,7 @@ function disguiseDay(p) {
     if (G.day < d.revealAt) continue;
     d.revealed = true;
     const K = DISGUISES[d.disguise];
-    p.pending.push({ ev: 'verkleidung', ctx: { id: d.id, k: d.disguise }, anim: { d: { ...d } }, title: '😱 Das gibt es doch nicht!',
+    p.pending.push({ ev: 'verkleidung', ctx: { id: d.id, k: d.disguise }, anim: { k: 'verkleidung', d: { ...d } }, title: '😱 Das gibt es doch nicht!',
       text: K.reveal(d), options: ['Egal – fährt ja gut! Darf bleiben', `Das geht zu weit – Tschüss, ${d.name}`] });
     const wer = { katze: 'eine Katze', alien: 'ein Außerirdischer', hund: 'ein Hund', waschbaer: 'ein Waschbär' }[d.disguise];
     for (const q of activePlayers()) if (q !== p) msg(q, `📰 Unglaublich: Bei ${p.company || p.name} fährt ${wer} LKW!`, 'info');
@@ -1435,11 +1537,11 @@ function wxHit(p, t, z) {
     case 'regen':
       t.slow = Math.max(t.slow || 0, 0.4);
       if (chance(0.25)) { const c = cost(300, 800); t.cond = Math.max(0, t.cond - 6); text = `🌧️ Aquaplaning bei ${where}! ${t.name} ist bei Starkregen ins Rutschen gekommen und hat die Leitplanke gestreift. Reparatur: ${eur(c)}.`; type = 'bad'; anim = an('unfall'); }
-      else text = `🌧️ Starkregen bei ${where}: ${t.name} musste ganz langsam fahren und hat viel Zeit verloren.`;
+      else { text = `🌧️ Starkregen bei ${where}: ${t.name} musste ganz langsam fahren und hat viel Zeit verloren.`; anim = an('regen'); }
       break;
     case 'gewitter': {
       t.slow = Math.max(t.slow || 0, 0.3); const c = cost(400, 1200); t.cond = Math.max(0, t.cond - 5);
-      text = `⛈️ Hagelsturm bei ${where}! ${t.name} hat Dellen im Dach und eine kaputte Scheibe. Reparatur: ${eur(c)}.`; type = 'bad'; break; }
+      text = `⛈️ Hagelsturm bei ${where}! ${t.name} hat Dellen im Dach und eine kaputte Scheibe. Reparatur: ${eur(c)}.`; type = 'bad'; anim = an('gewitter'); break; }
     case 'baustelle':
       t.slow = Math.max(t.slow || 0, 0.6); text = `🚧 Vollsperrung bei ${where}: ${t.name} stand stundenlang im Stau.`; anim = an('stau'); break;
     case 'ferien':
@@ -1447,20 +1549,20 @@ function wxHit(p, t, z) {
     case 'nebel':
       t.slow = Math.max(t.slow || 0, 0.45);
       if (chance(0.15)) { const c = cost(500, 1500); text = `🌫️ Im dichten Nebel bei ${where} gab es einen Auffahrunfall. ${t.name} ist beschädigt: ${eur(c)}.`; type = 'bad'; anim = an('unfall'); }
-      else text = `🌫️ Dichter Nebel bei ${where}: ${t.name} musste kriechen und hat viel Zeit verloren.`;
+      else { text = `🌫️ Dichter Nebel bei ${where}: ${t.name} musste kriechen und hat viel Zeit verloren.`; anim = an('nebel'); }
       break;
     case 'glaette':
       if (chance(0.45)) { const c = cost(600, 1500); t.cond = Math.max(0, t.cond - 10); t.waitDays = Math.max(t.waitDays || 0, 1);
         text = `🧊 Glatteis bei ${where}! ${t.name} ist in den Graben gerutscht und musste abgeschleppt werden: ${eur(c)}. Der LKW steht einen Tag.`; type = 'bad'; }
       else { t.slow = Math.max(t.slow || 0, 0.5); text = `🧊 Spiegelglatte Straßen bei ${where}: ${t.name} kam nur langsam voran.`; }
-      anim = an('winter'); break;
+      anim = an(type === 'bad' ? 'winter' : 'glaette'); break;
     case 'schnee':
       if (chance(0.35)) { t.waitDays = Math.max(t.waitDays || 0, 1); text = `❄️ Schneechaos bei ${where}! ${t.name} steckt fest und kommt erst morgen weiter.`; type = 'bad'; }
       else { t.slow = Math.max(t.slow || 0, 0.6); text = `❄️ Starker Schneefall bei ${where}: ${t.name} kam kaum voran.`; }
       anim = an('winter'); break;
     case 'sturm':
       t.slow = Math.max(t.slow || 0, 0.4);
-      if (['sz', 'tr', 'p75'].includes(t.type) && chance(0.35)) { const c = cost(300, 700); text = `🌬️ Sturmböen bei ${where} haben die Plane von ${t.name} zerrissen. Neue Plane: ${eur(c)}.`; type = 'bad'; }
+      if (['sz', 'tr', 'p75'].includes(t.type) && chance(0.35)) { const c = cost(300, 700); text = `🌬️ Sturmböen bei ${where} haben die Plane von ${t.name} zerrissen. Neue Plane: ${eur(c)}.`; type = 'bad'; anim = an('sturm'); }
       else if (t.job) { const extra = rint(4, 9) * 10; t.job.legs[t.job.leg].km += extra; text = `🌬️ Sturm bei ${where}: Eine Brücke war für LKWs gesperrt, ${t.name} musste einen Umweg fahren (+${extra} km).`; anim = an('umleitung'); }
       break;
   }

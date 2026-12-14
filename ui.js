@@ -160,6 +160,8 @@ const VIEWS = {
       if (t.status === 'frei' && d && d.absent > 0 && !d.leaving && !(t.temp > 0))
         todo.push(['warn', d.training ? '🎓' : '🤒', `<b>${esc(t.name)}</b> steht still in ${CITY[t.city].name}: ${esc(d.name)} ${d.training ? 'ist auf Lehrgang' : 'fehlt'} noch ${d.absent} Tag(e).`, 'tempDriver', t.id, `Aushilfe holen (${eur(tempCost(p, t))})`]); }
     if (ready.length) todo.push(['info', '📦', `${ready.length === 1 ? `<b>${esc(ready[0].name)}</b> wartet` : `<b>${ready.length} LKWs</b> warten`} auf einen Auftrag.`, 'tab', 'auftraege', 'Aufträge ansehen']);
+    for (const t of p.trucks) if (t.status === 'frei' && defectList(t).length)
+      todo.push(['warn', '🔧', `<b>${esc(t.name)}</b> hat einen Defekt: ${defectList(t).map(k => DEFECTS[k].name).join(', ')}.`, 'fixDefects', t.id, `Reparieren (${eur(defectCost(t))})`]);
     const worn = p.trucks.filter(t => t.cond < 50 || t.tires < 30);
     if (worn.length) todo.push(['warn', '🔧', worn.map(t => `<b>${esc(t.name)}</b> ${t.cond < 50 ? `ist in schlechtem Zustand (${Math.round(t.cond)} %)` : `braucht neue Reifen (${Math.round(t.tires)} %)`}`).join(' · ') + '.', 'tab', 'fuhrpark', 'Zur Garage']);
     if (typeof p2pTodo === 'function') {
@@ -404,6 +406,7 @@ const VIEWS = {
     return `<div class="card menu"><h2>☰ Menü</h2>
       <div class="menu-grid">
         <button data-act="help">❓ Spielanleitung</button>
+        <button data-act="filmShow">🎬 Alle Filmchen ansehen</button>
         <button data-act="awards">🏆 Pokalvitrine</button>
         <button data-act="stats">📊 Statistik</button>
         <button data-act="calendar">📅 Kalender</button>
@@ -446,7 +449,9 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
     const fuelCost = (T.tank - t.fuel) * G.diesel;
     actions = `<div class="row actions">
       <button class="small" data-act="refuel" data-arg="${t.id}" ${T.tank - t.fuel < 1 ? 'disabled' : ''}>⛽ Volltanken (${eur(fuelCost)})</button>
-      <button class="small" data-act="repair" data-arg="${t.id}" ${t.cond > 99 ? 'disabled' : ''}>🔧 Werkstatt (${eur(repairCost(t))}, 1 Tag)</button>
+      <button class="small" data-act="repair" data-arg="${t.id}" ${t.cond > 99 && !defectList(t).length ? 'disabled' : ''}>🔧 Werkstatt (${eur(repairCost(t) + defectCost(t))}, 1 Tag)</button>
+      ${defectList(t).length ? `<button class="small primary" data-act="fixDefects" data-arg="${t.id}">🔧 Nur Defekte reparieren (${eur(defectCost(t))}${t.defect.motor ? ', 1 Tag' : ''})</button>` : ''}
+      ${t.alarm ? '' : `<button class="small" data-act="alarm" data-arg="${t.id}">🚨 Alarmanlage einbauen (${eur(ALARM_PRICE)})</button>`}
       <button class="small" data-act="tires" data-arg="${t.id}" ${t.tires > 90 ? 'disabled' : ''}>🛞 Neue Reifen (${eur(T.tires)})</button>
     </div>
     <div class="row actions">
@@ -467,6 +472,7 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
         <span class="muted">${T.name} · ${T.klasse} · ${num(Math.round(t.km))} km gefahren</span></div>
         <div class="bp-btns"><button class="small paintbtn" data-act="repaint" data-arg="${t.id}">🎨 Lackieren</button><button class="small paintbtn" data-act="decorate" data-arg="${t.id}">🎀 Schmücken</button></div></div>
       <p>${status}</p>
+      ${defectList(t).length || t.alarm ? `<p class="deflist">${defectList(t).map(k => `<span class="tag stop">${DEFECTS[k].icon} ${DEFECTS[k].name}</span>`).join(' ')}${t.alarm ? ' <span class="tag go">🚨 Alarmanlage</span>' : ''}</p>` : ''}
       <p>${driverLine}</p>
       <div class="gauges">${bar(t.fuel / T.tank * 100, `⛽ Tank (${Math.round(t.fuel)} l)`)}${bar(t.cond, '🔧 Zustand')}${bar(t.tires, '🛞 Reifen')}</div>
       ${actions}
@@ -655,6 +661,7 @@ const ACTIONS = {
   tab(arg) { UI.tab = arg; render(); window.scrollTo(0, 0); },
   font(arg) { fontSize = clamp(fontSize + Number(arg) * 2, 14, 32); localStorage.setItem(FS_KEY, fontSize); applyFont(); },
   help() { showHelp(); },
+  filmShow() { if (typeof filmShow === 'function') filmShow(); },
   setupN(arg) { readSetup(); UI.setup.n = Number(arg); renderSetup(); },
   startGame() {
     readSetup();
@@ -685,10 +692,20 @@ const ACTIONS = {
   cityOrders(arg) { UI.orderCity = arg; ACTIONS.tab('auftraege'); },
   refuel(arg) { const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); const c = refuelTruck(p, t); toast(`${t.name} vollgetankt: ${eur(c)}`); render(); sayOne(SAY.refuel); },
   repair(arg) {
-    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)), c = repairCost(t);
-    pay(p, 'repairs', c); t.cond = 100; t.status = 'werkstatt'; t.workshop = 1;
+    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)), rc = repairCost(t), c = rc + fixDefects(p, t);
+    pay(p, 'repairs', rc); t.cond = 100; t.status = 'werkstatt'; t.workshop = 1;
     if (chance(WORKSHOP_SCAM)) t.scam = true; // ganz selten: die Werkstatt schummelt
     logNow(p, `${t.name} ist für einen Tag in der Werkstatt (${eur(c)}).`); toast(`${t.name} kommt in die Werkstatt.`); render(); sayOne(SAY.repair);
+  },
+  fixDefects(arg) {
+    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (!t || t.status !== 'frei' || !defectList(t).length) return;
+    const motor = t.defect.motor, c = repairDefects(p, t);
+    toast(motor ? `${t.name} ist bis morgen in der Werkstatt (${eur(c)}).` : `${t.name} ist repariert (${eur(c)}).`); save(); render(); sayOne(SAY.repair);
+  },
+  alarm(arg) {
+    const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (!t || t.alarm) return;
+    showModal({ title: '🚨 Alarmanlage einbauen?', body: `<p class="big2">Für <b>${eur(ALARM_PRICE)}</b> bekommt <b>${esc(t.name)}</b> eine Alarmanlage.</p><p>Wenn nachts ein Dieb an den LKW geht (Ladung oder Diesel klauen), heult die Sirene los und der Dieb rennt weg – es wird nichts gestohlen.</p>`,
+      buttons: [{ label: `Ja, einbauen (${eur(ALARM_PRICE)})`, cls: 'primary', act: () => { if (buyAlarm(p, t)) { toast(`${t.name} hat jetzt eine Alarmanlage.`); say('Sicher ist sicher!'); } else toast('Dafür reicht das Geld nicht.'); save(); render(); } }, { label: 'Nein, danke' }] });
   },
   tires(arg) {
     const p = curP(), t = p.trucks.find(x => x.id === Number(arg)), c = TTYPE[t.type].tires;
@@ -866,6 +883,8 @@ function showHelp() {
       <li><b>Ziel:</b> Bauen Sie eine erfolgreiche Spedition auf. Ihr Firmenwert ist Geld + Wert der LKWs − Schulden.</li>
       <li><b>Aufträge:</b> Unter „Aufträge“ suchen Sie eine Ladung aus und klicken auf „Annehmen“. Dann wählen Sie den LKW, der fahren soll. Jeder LKW kann nur bestimmte Waren laden (z. B. braucht Tiefkühlware einen Kühl-LKW).</li>
       <li><b>Wetter:</b> Lesen Sie morgens in der Zeitung oder auf der Karte (🌦️ Wetter: heute/morgen), wo Nebel, Glätte, Sturm oder Baustellen sind. Fährt ein LKW durch so ein Gebiet, drohen Verspätung und Schäden.</li>
+      <li><b>Defekte:</b> Ganz selten geht am LKW etwas kaputt (Motor, Fensterheber, Klimaanlage, Scheinwerfer). Das sehen Sie rot auf der LKW-Karte im Fuhrpark. Steht der LKW frei, können Sie ihn dort <b>reparieren</b> lassen – sonst gibt es Ärger: mehr Diesel, schwitzende oder frierende Fahrer, Bußgeld von der Polizei.</li>
+      <li><b>Alarmanlage:</b> Für 1.000 € pro LKW (im Fuhrpark). Dann haben Diebe keine Chance mehr.</li>
       <li><b>Fahrer fehlt?</b> Ist ein Fahrer krank, im Urlaub oder auf Lehrgang, können Sie auf der Übersicht eine <b>Aushilfe</b> holen (190 € pro Tag). Dann fährt der LKW weiter.</li>
       <li><b>Tag beenden:</b> Wenn alles erledigt ist, klicken Sie oben rechts auf „Tag beenden“. Dann fahren die LKWs, und am nächsten Morgen erfahren Sie, was passiert ist.</li>
       <li><b>Händler:</b> Neue LKWs kaufen Sie bei Ronny Rabatt. Seine Preise ändern sich jeden Tag. Sie können sofort kaufen oder verhandeln – aber wer zu wenig bietet, wird beschimpft!</li>

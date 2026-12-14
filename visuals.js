@@ -89,6 +89,7 @@ function seeded(seed) { let s = seed || 1; return () => { s ^= s << 13; s >>>= 0
 function avatarSvg(d, size = 56, mood) {
   if (d.disguise) return disguiseSvg(d, size, mood);
   if (d.spouse && typeof figAvatar === 'function') return figAvatar(d.look || spouseLookOf(d), size);
+  if (d.fig && typeof figAvatar === 'function') return figAvatar(typeof moodLook === 'function' && mood ? moodLook(d.look, mood) : d.look, size);   // die Spielfigur selbst
   if (typeof driverAvatar === 'function') return driverAvatar(d, size, mood);
   const r = seeded(hashStr(d.name + '|' + d.id));
   const pk = arr => arr[Math.floor(r() * arr.length)];
@@ -411,6 +412,7 @@ function stepScene(S, dt) {
     if (p.kind === 'ball') { p.vy += 500 * dt; if (p.y > 330) { p.y = 330; p.vy *= -0.6; } }
     if (p.kind === 'box' && p.y > GROUND - 10) { p.y = GROUND - 10; p.vy = 0; p.vx = 0; }
     if (p.rot !== undefined) p.rot += (p.vr || 0) * dt;
+    if (p.g) p.vy += p.g * dt;
   }
   S.parts = S.parts.filter(p => p.life < p.max && p.y < SH + 60);
   if (S.parts.length > 600) S.parts.splice(0, S.parts.length - 600);
@@ -486,8 +488,9 @@ function drawRoad(c, S) {
   if (S.data.thief) drawThief(c, S.data.thief, S);
   if (S.night) {
     c.fillStyle = 'rgba(8,14,40,.35)'; c.fillRect(0, 0, SW, SH);
-    if (S.truck && S.speed > 0) { const fx = tFront(S), fy = GROUND - 45; const hg = c.createRadialGradient(fx, fy, 5, fx + 120, fy, 160); hg.addColorStop(0, 'rgba(255,240,180,.6)'); hg.addColorStop(1, 'rgba(255,240,180,0)'); c.fillStyle = hg; c.fillRect(fx, fy - 120, 300, 200); }
+    if (S.truck && S.speed > 0 && !S.data.lightOff) { const fx = tFront(S), fy = GROUND - 45; const hg = c.createRadialGradient(fx, fy, 5, fx + 120, fy, 160); hg.addColorStop(0, 'rgba(255,240,180,.6)'); hg.addColorStop(1, 'rgba(255,240,180,0)'); c.fillStyle = hg; c.fillRect(fx, fy - 120, 300, 200); }
   }
+  if (S.def.over) { c.save(); S.def.over(c, S); c.restore(); }
 }
 function cloud(c, x, y, s) { c.beginPath(); c.arc(x, y, 22 * s, 0, 7); c.arc(x + 25 * s, y - 10 * s, 26 * s, 0, 7); c.arc(x + 52 * s, y, 20 * s, 0, 7); c.arc(x + 26 * s, y + 8 * s, 20 * s, 0, 7); c.fill(); }
 function hills(c, off, base, amp, color, f) {
@@ -545,11 +548,12 @@ function drawTruck(c, S) {
   const ly = by + (a.groundY - 110) * k;
   if (S.hazard && blink) { glow(c, tRear(S) + 4, ly, 26, 'rgba(255,170,30,.95)'); glow(c, tFront(S) - 4, by + (a.groundY - 125) * k, 26, 'rgba(255,170,30,.95)'); }
   if (S.braking && S.speed > 2) glow(c, tRear(S) + 4, ly - 8, 20, 'rgba(255,40,30,.9)');
-  if (S.night) glow(c, tFront(S), by + (a.groundY - 125) * k, 22, 'rgba(255,250,210,.9)');
+  if (S.night && !S.data.lightOff) glow(c, tFront(S), by + (a.groundY - 125) * k, 22, 'rgba(255,250,210,.9)');
   c.restore();
 }
 
 function drawProp(c, p, x, S, back) {
+  if (p.type === 'fx') { if (!!p.back === back) { c.save(); p.draw(c, x, S, p); c.restore(); } return; }   // eigene Requisiten aus filme.js
   const isBack = ['sign', 'blitzer', 'lamp', 'station'].includes(p.type);
   if (isBack !== back) return;
   if (x < -400 || x > SW + 400) return;
@@ -643,16 +647,19 @@ function drawPart(c, p, S) {
     case 'snow': c.fillStyle = '#fff'; c.beginPath(); c.arc(p.x, p.y, p.size, 0, 7); c.fill(); break;
     case 'drop': c.fillStyle = '#c9a227'; c.beginPath(); c.arc(p.x, p.y, p.size, 0, 7); c.fill(); break;
     case 'bill': c.translate(p.x, p.y); c.rotate(p.rot); c.fillStyle = '#7fc97f'; c.fillRect(-22, -11, 44, 22); c.strokeStyle = '#3d7a3d'; c.strokeRect(-19, -8, 38, 16); c.fillStyle = '#2d5e2d'; c.font = 'bold 12px Segoe UI'; c.textAlign = 'center'; c.fillText('€', 0, 5); break;
+    default: if (PART_DRAW[p.kind]) PART_DRAW[p.kind](c, p, k, S); break;
     case 'ball': c.fillStyle = p.color; c.beginPath(); c.arc(p.x, p.y, p.size, 0, 7); c.fill(); c.fillStyle = '#fff'; c.beginPath(); c.arc(p.x, p.y, p.size * 0.55, 0, 7); c.fill(); c.fillStyle = '#222'; c.font = `bold ${p.size * 0.7}px Segoe UI`; c.textAlign = 'center'; c.fillText(p.n, p.x, p.y + p.size * 0.25); break;
   }
   c.restore();
 }
+const PART_DRAW = {};   // weitere Partikel (filme.js)
 function star(c, r) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } c.closePath(); c.fill(); }
 
 function drawPortrait(c, S) {
   const room = S.def.room;
   const g = c.createLinearGradient(0, 0, 0, SH);
-  if (room === 'beach') {
+  if (S.def.bg) S.def.bg(c, S);
+  else if (room === 'beach') {
     g.addColorStop(0, '#5fb4f0'); g.addColorStop(0.55, '#bfe6ff'); c.fillStyle = g; c.fillRect(0, 0, SW, SH);
     glow(c, 160, 80, 110, 'rgba(255,230,120,1)'); c.fillStyle = '#ffe07a'; c.beginPath(); c.arc(160, 80, 38, 0, 7); c.fill();
     c.fillStyle = '#2b8fd6'; c.fillRect(0, 230, SW, 60);
@@ -684,9 +691,12 @@ function drawPortrait(c, S) {
   if (imgReady(S.avatar)) c.drawImage(S.avatar, 210, 110 + bob, size, size);
   if (S.def.room === 'party') { c.fillStyle = '#2f7fd1'; c.beginPath(); c.moveTo(300, 150 + bob); c.lineTo(370, 150 + bob); c.lineTo(335, 70 + bob); c.closePath(); c.fill(); c.fillStyle = '#f2b705'; c.beginPath(); c.arc(335, 70 + bob, 9, 0, 7); c.fill(); }
   if (S.def.mood === 'sick') { c.strokeStyle = '#d0d0d0'; c.lineWidth = 6; c.beginPath(); c.moveTo(352, 278 + bob); c.lineTo(400, 300 + bob); c.stroke(); c.fillStyle = '#d92b2b'; c.beginPath(); c.arc(400, 300 + bob, 5, 0, 7); c.fill(); }
+  if (S.def.fg) { c.save(); S.def.fg(c, S, bob); c.restore(); }
   // Sprechblase
-  const txt = S.def.bubble, appear = clamp(S.t / 0.4, 0, 1);
-  c.save(); c.globalAlpha = appear; c.font = 'bold 30px Segoe UI';
+  const txt = S.anim.bubble || S.def.bubble, appear = clamp((S.t - (S.def.bubbleAt || 0)) / 0.4, 0, 1);
+  if (!txt || appear <= 0) return;
+  c.save(); c.globalAlpha = appear; let fs = 30; c.font = 'bold 30px Segoe UI';
+  while (c.measureText(txt).width > 400 && fs > 18) { fs -= 2; c.font = `bold ${fs}px Segoe UI`; }
   const tw = c.measureText(txt).width + 50, bx = 480, by = 70;
   c.fillStyle = '#fff'; c.strokeStyle = '#222'; c.lineWidth = 4; roundRect(c, bx, by, tw, 70, 22); c.fill(); c.stroke();
   c.beginPath(); c.moveTo(bx + 30, by + 66); c.lineTo(bx - 20, by + 110); c.lineTo(bx + 60, by + 68); c.closePath(); c.fill(); c.stroke();
