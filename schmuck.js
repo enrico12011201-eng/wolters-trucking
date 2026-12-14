@@ -42,28 +42,27 @@ function decoSideSvg(a, d, tid) {
 function openDeco(p, t) {
   const cur = { hut: 0, augen: 0, mund: 0, freund: 0, ...(t.deco || {}) }, D = { ...cur };
   const look = () => ({ ...truckLook(p, t), deco: D });
-  const cost = () => DECO_KEYS.reduce((s, k) => s + (D[k] !== cur[k] && D[k] > 0 ? decoItem(k, D[k])[1] : 0), 0);
+  const added = () => DECO_KEYS.some(k => D[k] !== cur[k] && D[k] > 0);   // Schmuck ist kostenlos
   const back = showModal({ title: `🎀 ${esc(t.name)} schmücken`, wide: true, body: '<div class="deco"></div>',
     buttons: [{ label: 'Abbrechen' }, { label: '✔ Anbringen', cls: 'primary', act: () => {
-      const c = cost();
-      if (c > p.cash) { toast('Dafür reicht das Geld nicht.'); return; }
-      if (c > 0) pay(p, 'other', c);
+      const neu = added();
       t.deco = hasDeco(D) ? { ...D } : null;
+      // Fahrer freut sich – aber höchstens einmal im Monat
       const d = driverOf(p, t);
-      if (c > 0 && d) d.mood = clamp(d.mood + 5, 0, 100);
-      logNow(p, `🎀 ${t.name} wurde geschmückt${c ? ` (${eur(c)})` : ''}.`, 'info');
+      if (neu && d && !d.boss && G.day - (t.decoJoy ?? -99) >= 30) { d.mood = clamp(d.mood + 5, 0, 100); t.decoJoy = G.day; }
+      logNow(p, `🎀 ${t.name} wurde geschmückt.`, 'info');
       save(); render(); say(pick(['Wie süß!', 'Der schönste LKW auf der Autobahn!', 'Da werden die Kollegen staunen!']));
     } }] });
   const root = back.querySelector('.deco'), okBtn = [...back.querySelectorAll('button')].find(b => b.textContent.includes('Anbringen'));
-  const chip = (k, i) => { const [n, price] = decoItem(k, i);
+  const chip = (k, i) => { const [n] = decoItem(k, i);
     return `<button class="chip ${D[k] === i ? 'on' : ''}" data-k="${k}" data-v="${i}">${i ? `<img class="mini" src="${decoImg('i_' + k + i)}" alt="">` : '<span class="mini none">–</span>'}
-      <small>${n}${price && D[k] !== i && cur[k] !== i ? `<br>${eur(price)}` : cur[k] === i && i ? '<br>✔ dran' : ''}</small></button>`; };
+      <small>${n}${cur[k] === i && i ? '<br>✔ dran' : ''}</small></button>`; };
   function draw() {
-    const a = ART[t.type], c = cost();
+    const a = ART[t.type], c = added();
     root.innerHTML = `<div class="deco-prev"><div class="tthumb big">${truckFrameSvg(t.type, a.thumb, look())}</div>
-        <p class="muted small">Reine Verschönerung – ${driverOf(p, t) ? 'aber der Fahrer freut sich!' : 'sieht einfach gut aus!'}</p></div>
+        <p class="muted small">Kostenlos – reine Verschönerung. ${driverOf(p, t) && !driverOf(p, t).boss ? 'Der Fahrer freut sich!' : 'Sieht einfach gut aus!'}</p></div>
       <div class="copts">${DECO_KEYS.map(k => `<div class="crow"><h4>${DECO[k].title}</h4><div class="chips">${DECO[k].items.map((_, i) => chip(k, i)).join('')}</div></div>`).join('')}</div>`;
-    if (okBtn) okBtn.textContent = c ? `✔ Anbringen (${eur(c)})` : '✔ Übernehmen';
+    if (okBtn) okBtn.textContent = c ? '✔ Anbringen' : '✔ Übernehmen';
   }
   root.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; D[b.dataset.k] = Number(b.dataset.v); const sc = root.querySelector('.copts').scrollTop; draw(); root.querySelector('.copts').scrollTop = sc; });
   draw();

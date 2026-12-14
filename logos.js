@@ -185,19 +185,17 @@ function openLogoPicker(current, color, title, onPick, okLabel = '✔ Übernehme
   draw();
 }
 
-// Lackierung wählen – beim Kauf (gratis) oder später in der Werkstatt (500 €)
-const REPAINT_COST = 500;
+// Lackierung wählen – beim Kauf oder später, immer kostenlos
 function choosePaint(p, t, isNew, onDone) {
   const old = t.paint || truckLook(p, t).paint; let cur = old;
   const prev = () => truckThumb(t.type, 'big', false, { ...truckLook(p, t), paint: cur });
   const m = showModal({ title: isNew ? `🎨 Welche Farbe soll ${esc(t.name)} bekommen?` : `🎨 ${esc(t.name)} umlackieren`, wide: true,
-    body: `<div class="paintbox"><div class="paintprev">${prev()}</div><div><p>${isNew ? 'Suchen Sie eine Lackfarbe aus. Ihr Firmenlogo kommt automatisch an die Seite.' : `Neue Farbe aussuchen. Die Lackiererei kostet ${eur(REPAINT_COST)}.`}</p>
+    body: `<div class="paintbox"><div class="paintprev">${prev()}</div><div><p>${isNew ? 'Suchen Sie eine Lackfarbe aus. Ihr Firmenlogo kommt automatisch an die Seite.' : 'Neue Farbe aussuchen. Das Lackieren kostet nichts.'}</p>
       ${swatches(cur, 'data-pc')}<p class="small muted">Das Logo und seine Farbe ändern Sie im Menü unter „Firmenname & Logo“.</p></div></div>`,
     buttons: isNew ? [{ label: 'Fertig', cls: 'primary', act: () => { t.paint = cur; p.paint = cur; save(); render(); onDone && onDone(); } }]
-      : [{ label: `Lackieren (${eur(REPAINT_COST)})`, cls: 'primary', act: () => {
+      : [{ label: '🎨 Lackieren', cls: 'primary', act: () => {
         if (cur === old) return;
-        if (p.cash < REPAINT_COST) { toast('Dafür reicht das Geld nicht.'); return; }
-        pay(p, 'other', REPAINT_COST); t.paint = cur; logNow(p, `${t.name} wurde neu lackiert.`, 'good'); save(); render(); say('Schick, der neue Lack!'); } }, { label: 'Abbrechen' }] });
+        t.paint = cur; logNow(p, `${t.name} wurde neu lackiert.`, 'good'); save(); render(); say('Schick, der neue Lack!'); } }, { label: 'Abbrechen' }] });
   m.querySelector('.swatches').addEventListener('click', e => {
     const b = e.target.closest('[data-pc]'); if (!b) return;
     cur = b.dataset.pc; m.querySelectorAll('[data-pc]').forEach(x => x.classList.toggle('on', x === b));
