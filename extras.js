@@ -119,9 +119,10 @@ function calendarEntries(p, days = 21) {
   const E = [], add = (day, icon, text, cls = '') => { if (day >= G.day && day <= G.day + days) E.push({ day, icon, text, cls }); };
   for (const t of p.trucks) {
     if (t.status === 'unterwegs' && t.job) {
-      const rest = t.job.legs.slice(t.job.leg).reduce((s, l) => s + l.km - l.done, 0), eta = arrivalDay(rest, truckSpec(t), driverOf(p, t), G.day, truckSpeed(p, t)) + t.waitDays;
-      add(eta, '🏁', `${t.name} kommt in ${CITY[t.job.legs[t.job.legs.length - 1].to].name} an`);
-      if (t.job.deadline !== null) add(t.job.deadline, '⏰', `Lieferfrist für ${t.name}`, eta > t.job.deadline ? 'bad' : '');
+      for (const e of jobEtas(p, t)) {
+        add(e.eta, '🏁', `${t.name} kommt in ${CITY[e.to].name} an`);
+        if (e.deadline !== null) add(e.deadline, '⏰', `Lieferfrist für ${t.name}${t.job.next ? ` (${CITY[e.to].name})` : ''}`, e.eta > e.deadline ? 'bad' : '');
+      }
     }
     if (t.status === 'werkstatt') add(G.day + t.workshop, '🔧', `${t.name} kommt aus der Werkstatt`);
     if (t.tuev != null) add(t.tuev, '🔍', `TÜV von ${t.name} läuft ab`, 'bad');

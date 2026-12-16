@@ -245,7 +245,9 @@ function makeOrder(from, opts = {}) {
   if (opts.to) to = opts.to;
   const carriers = TRUCK_TYPES.filter(T => T.cargo.includes(cargo));
   const sizeRef = opts.maxCap ? { cap: opts.maxCap } : pick(carriers);
-  const weight = Math.max(0.3, Math.round(sizeRef.cap * rnd(0.4, 1) * 10) / 10);
+  // Verschiedene Größen: volle Ladungen und kleine Teilladungen (davon passen zwei auf einen LKW)
+  const part = opts.small || (!opts.bonus && chance(0.35));
+  const weight = Math.max(0.3, Math.round(sizeRef.cap * (part ? rnd(0.2, 0.5) : rnd(0.4, 1)) * 10) / 10);
   const km = distKm(from, to);
   // Leichte Ladungen (passen in den Transporter) zahlen etwas weniger pro km,
   // mittlere Ladungen (1,2–3 t: zu schwer für den Transporter) bekommen einen Aufschlag – sonst lohnt der 7,5-Tonner nicht
@@ -269,8 +271,7 @@ function makeTimed(from, opts = {}) {
 }
 function addTimedOrders() {
   for (const p of activePlayers()) for (const t of p.trucks) {
-    const j = t.job;
-    if (j && j.order && j.order.timed && !j.warned && G.day > j.deadline) {
+    for (const j of t.job ? [t.job, t.job.next] : []) if (j && j.order && j.order.timed && !j.warned && G.day > j.deadline) {
       j.warned = true;
       msg(p, `⏰ ${t.name} schafft den Zeitauftrag nach ${CITY[j.order.to].name} nicht mehr rechtzeitig. Bei der Ablieferung wird eine Strafe von ${eur(round10(j.order.pay * TIMED_FINE))} fällig.`, 'bad');
     }
@@ -299,6 +300,8 @@ function refreshOrders(daily) {
     const T = truckSpec(t), need = 1 + p.trucks.filter(x => x.status === 'frei' && x.city === t.city && x.type === t.type).length;
     let fit = G.orders.filter(o => o.from === t.city && o.owner === null && truckCanTake(t, o)).length;
     while (fit < need) { G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap })); fit++; }
+    // Oft gibt es auch kleine Ladungen, von denen zwei zusammen auf den LKW passen
+    if (daily && !hasPair(t) && chance(0.5)) while (!hasPair(t)) G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap, small: true }));
   }
   if (daily) addTimedOrders();
 }
@@ -348,6 +351,61 @@ function acceptOrder(p, t, o, refuel) {
   t.status = 'unterwegs';
   G.orders = G.orders.filter(x => x.id !== o.id);
   logNow(p, `${t.name} übernimmt ${CARGO[o.cargo].name} (${num(o.weight)} t) von ${CITY[o.from].name} nach ${CITY[o.to].name} für ${eur(plan.income)}.`);
+  return true;
+}
+// ---------- Zwei Aufträge auf einem LKW ----------
+// t.job.order/deadline = nächste Ablieferung, t.job.next = { order, deadline } = der Auftrag danach
+const r1 = v => Math.round(v * 10) / 10;
+function hasPair(t) {
+  const w = G.orders.filter(o => o.from === t.city && o.owner === null && truckCanTake(t, o)).map(o => o.weight).sort((a, b) => a - b);
+  return w.length >= 2 && r1(w[0] + w[1]) <= truckSpec(t).cap;
+}
+const loadedTons = t => t.job ? r1([t.job.order, t.job.next && t.job.next.order].reduce((s, o) => s + (o ? o.weight : 0), 0)) : 0;
+// Beladen, aber heute noch nicht losgefahren: Da passt vielleicht noch ein zweiter Auftrag drauf
+function canLoadMore(t) {
+  const j = t.job;
+  return !!(t.status === 'unterwegs' && j && j.order && !j.next && j.start === G.day && j.leg === 0 && j.legs.length === 1 && j.legs[0].loaded && j.legs[0].done === 0
+    && loadedTons(t) < truckSpec(t).cap);
+}
+// Passt Auftrag b zusammen mit Auftrag a auf den LKW? (beide werden in derselben Stadt geladen)
+const fitsWith = (t, a, b) => a.id !== b.id && a.from === b.from && truckCanTake(t, b) && r1(a.weight + b.weight) <= truckSpec(t).cap;
+const openOrders = p => G.orders.filter(o => (o.owner === null || o.owner === p.id) && o.offerUntil >= G.day);
+const partnersFor = (p, t, a) => openOrders(p).filter(b => fitsWith(t, a, b));
+const canJoin = (t, o) => canLoadMore(t) && t.city === o.from && fitsWith(t, t.job.order, o);
+// Ein Halt: Auftrag, Bezahlung und späteste Ankunft. Bei zwei Aufträgen geben die Kunden einen Tag mehr Zeit (außer bei Zeitaufträgen).
+function stopOf(p, t, o) {
+  if (t.job && t.job.order && t.job.order.id === o.id) return { o, pay: o.pay, due: o.timed ? o.due : t.job.deadline + 1 };
+  return { o, pay: payFor(p, o), due: o.timed ? o.due : arrivalDay(o.km, truckSpec(t), driverOf(p, t), G.day, truckSpeed(p, t)) + o.slack + 1 };
+}
+function pairPlan(p, t, a, b) {
+  const T = truckSpec(t), d = driverOf(p, t), stops = [stopOf(p, t, a), stopOf(p, t, b)];
+  const kms = [a.km, a.to === b.to ? 0 : distKm(a.to, b.to)], total = kms[0] + kms[1];
+  let km = 0, income = 0;
+  stops.forEach((s, i) => {
+    km += kms[i]; s.km = kms[i];
+    s.arrive = arrivalDay(km, T, d, G.day, truckSpeed(p, t)) + (t.waitDays || 0);
+    s.late = Math.max(0, s.arrive - s.due);
+    income += s.amount = !s.late ? s.pay : s.o.timed ? -round10(s.pay * TIMED_FINE) : round10(s.pay * Math.max(0.5, 1 - 0.1 * s.late));
+  });
+  const days = stops[1].arrive - G.day, fuelL = total * T.cons * fuelFactor(d) * motorFactor(t) / 100;
+  const cost = fuelL * G.diesel + total * T.maut * G.mautFactor, wage = driversOf(p, t).reduce((s, x) => s + x.wage, 0) / 30 * days;
+  return { stops, total, days, fuelL, cost, income, profit: income - cost - wage };
+}
+const bestPair = (p, t, a, b) => { const x = pairPlan(p, t, a, b), y = pairPlan(p, t, b, a); return y.profit > x.profit ? y : x; };
+// Erst a abliefern, dann b. a oder b darf auch der Auftrag sein, den der LKW heute schon geladen hat.
+function acceptPair(p, t, a, b) {
+  const held = canLoadMore(t) ? t.job.order : null;
+  if (!(t.status === 'frei' || held) || t.city !== a.from || !fitsWith(t, a, b) || !truckCanTake(t, a)) return false;
+  if (held && a.id !== held.id && b.id !== held.id) return false;
+  if ([a, b].some(o => !(held && o.id === held.id) && !openOrders(p).includes(o))) return false;
+  t.fullStart = t.fuel >= TTYPE[t.type].tank - 1;
+  const { stops: [x, y] } = pairPlan(p, t, a, b);
+  const legs = [{ from: a.from, to: a.to, km: x.km, done: 0, loaded: true }];
+  if (y.km > 0) legs.push({ from: a.to, to: b.to, km: y.km, done: 0, loaded: true });
+  t.job = { order: { ...a, pay: x.pay }, deadline: x.due, next: { order: { ...b, pay: y.pay }, deadline: y.due }, legs, leg: 0, start: G.day };
+  t.status = 'unterwegs';
+  G.orders = G.orders.filter(o => o.id !== a.id && o.id !== b.id);
+  logNow(p, `${t.name} nimmt zwei Aufträge mit (${num(r1(a.weight + b.weight))} t): zuerst ${CARGO[a.cargo].name} nach ${CITY[a.to].name}, dann ${CARGO[b.cargo].name} nach ${CITY[b.to].name} – zusammen ${eur(x.pay + y.pay)}.`);
   return true;
 }
 function sendEmpty(p, t, cityId) {
@@ -484,6 +542,7 @@ function moveTrucks(p, travelDay) {
         t.city = leg.to;
         t.job.leg++;
         if (t.job.leg >= t.job.legs.length) finishJob(p, t);
+        else if (t.job.next) firstDrop(p, t);
         else if (t.job.legs[t.job.leg].loaded) msg(p, `${t.name} hat in ${CITY[t.city].name} die Ladung aufgenommen.`);
       }
       if (dry) { if (t.job) strandTruck(p, t); break; }
@@ -492,13 +551,29 @@ function moveTrucks(p, travelDay) {
   if (autohof > 0) msg(p, `⛽ Die Strecke war länger als eine Tankfüllung – Ihre Fahrer haben unterwegs an der Autobahn nachgetankt (teurer): ${eur(autohof)}.`, 'warn');
 }
 
+// Erster von zwei Aufträgen abgeliefert: Der LKW fährt mit dem zweiten weiter
+function firstDrop(p, t) {
+  const job = t.job, { order, deadline } = job;
+  Object.assign(job, { order: job.next.order, deadline: job.next.deadline, warned: job.next.warned, next: null });
+  settleOrder(p, t, order, deadline, ` Jetzt geht es weiter nach ${CITY[job.order.to].name}.`);
+}
 function finishJob(p, t) {
-  const job = t.job, o = job.order, d = driverOf(p, t);
+  const job = t.job;
   t.job = null; t.status = 'frei';
+  settleOrder(p, t, job.order, job.deadline);
+  if (job.next) settleOrder(p, t, job.next.order, job.next.deadline);
+  for (const x of driversOf(p, t)) if (x.leaving) {
+    p.drivers = p.drivers.filter(y => y !== x);
+    msg(p, `${x.name} hat die letzte Fahrt beendet und verlässt Ihre Firma.${driverOf(p, t) ? '' : ` ${t.name} braucht einen neuen Fahrer.`}`, 'warn');
+  }
+}
+// Ablieferung abrechnen
+function settleOrder(p, t, o, deadline, onward = '') {
+  const d = driverOf(p, t);
   if (o) for (const x of driversOf(p, t)) x.deliveries = (x.deliveries || 0) + 1;
   if (!o) { msg(p, `${t.name} ist in ${CITY[t.city].name} angekommen.`); }
   else {
-    const late = G.day - job.deadline;
+    const late = G.day - deadline;
     let amount = o.pay, text = `${t.name} hat ${CARGO[o.cargo].name} in ${CITY[o.to].name} abgeliefert`, type = 'good';
     if (o.timed && late > 0) {
       // Zeitauftrag verpasst: kein Geld, dafür Vertragsstrafe
@@ -506,7 +581,7 @@ function finishJob(p, t) {
       pay(p, 'fines', fine); p.rep = clamp(p.rep - 5, 0, 100); p.stats.late++;
       p.stats.timedMissed = (p.stats.timedMissed || 0) + 1;
       trackDelivery(p, o, 0, late);
-      msg(p, `⏱️ Zeitauftrag verpasst! ${t.name} kam ${late} Tag${late > 1 ? 'e' : ''} zu spät nach ${CITY[o.to].name}. ${o.firm} zahlt nichts und verlangt eine Strafe von ${eur(fine)} (die Hälfte des Lohns).`, 'bad');
+      msg(p, `⏱️ Zeitauftrag verpasst! ${t.name} kam ${late} Tag${late > 1 ? 'e' : ''} zu spät nach ${CITY[o.to].name}. ${o.firm} zahlt nichts und verlangt eine Strafe von ${eur(fine)} (die Hälfte des Lohns).${onward}`, 'bad');
     } else if (late > 0) {
       amount = round10(o.pay * Math.max(0.5, 1 - 0.1 * late));
       text += ` – leider ${late} Tag${late > 1 ? 'e' : ''} zu spät. Abzug: ${eur(o.pay - amount)}`;
@@ -537,12 +612,8 @@ function finishJob(p, t) {
     p.stats.deliveries++;
     trackDelivery(p, o, amount, late);
     if (o.contract) msg(p, `📋 Wochenlieferung für ${o.firm} erledigt.`, 'good');
-    msg(p, `${text}. Einnahme: ${eur(amount)}.`, type);
+    msg(p, `${text}. Einnahme: ${eur(amount)}.${onward}`, type);
     }
-  }
-  for (const x of driversOf(p, t)) if (x.leaving) {
-    p.drivers = p.drivers.filter(y => y !== x);
-    msg(p, `${x.name} hat die letzte Fahrt beendet und verlässt Ihre Firma.${driverOf(p, t) ? '' : ` ${t.name} braucht einen neuen Fahrer.`}`, 'warn');
   }
 }
 
@@ -680,7 +751,7 @@ function totalLoss(p, t) {
   }
   if (d) d.truckId = null;
   p.trucks = p.trucks.filter(x => x !== t);
-  msg(p, `💥 Nachts mit kaputtem Scheinwerfer: ${t.name} hat ein Hindernis zu spät gesehen – Totalschaden! ${d ? d.name + ' ist zum Glück unverletzt. ' : ''}Ohne Versicherung ist der LKW verloren${o ? ` – und die Ladung für ${o.firm} auch` : ''}.`, 'bad', tAn(p, t, 'totalschaden'));
+  msg(p, `💥 Nachts mit kaputtem Scheinwerfer: ${t.name} hat ein Hindernis zu spät gesehen – Totalschaden! ${d ? d.name + ' ist zum Glück unverletzt. ' : ''}Ohne Versicherung ist der LKW verloren${o ? ` – und die Ladung für ${o.firm}${t.job.next ? ` und ${t.job.next.order.firm}` : ''} auch` : ''}.`, 'bad', tAn(p, t, 'totalschaden'));
 }
 function alarmScare(p, t, diesel) {
   msg(p, `🚨 Nachts wollte ein Dieb ${diesel ? `Diesel aus ${t.name} abzapfen` : `die Plane von ${t.name} aufschlitzen`} – aber die Alarmanlage hat sofort losgeheult und geblinkt! Der Dieb ist weggerannt, es fehlt nichts.`, 'good', tAn(p, t, 'alarm', { diesel }));
@@ -1024,7 +1095,7 @@ const CHOICES = {
     const t = p.trucks.find(x => x.id === c.tid);
     if (i !== 0) return '';
     if (!t || !t.job || !t.job.order) return 'Zu spät – der LKW ist schon angekommen.';
-    t.job.order.pay += c.bonus; t.waitDays = (t.waitDays || 0) + 1; if (t.job.deadline) t.job.deadline += 1;
+    t.job.order.pay += c.bonus; t.waitDays = (t.waitDays || 0) + 1; if (t.job.deadline) t.job.deadline += 1; if (t.job.next) t.job.next.deadline += 1;
     return `${t.name} nimmt die Kiste mit. Bei der Ablieferung gibt es ${eur(c.bonus)} mehr – und einen Tag mehr Zeit.`;
   },
   freitag(p, c, i) {

@@ -947,3 +947,33 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 /* Händler: Anhänger-Hinweis */
 .trhint { background: #e6f4ea; border: 2px solid #5fa86a; border-radius: 10px; padding: .45rem .7rem; margin: .5rem 0; color: #1e4d26; }
 .trhint.no { background: #f1f3f5; border-color: #cfd5dc; color: #6b7682; }
+/* Zwei Aufträge auf einem LKW */
+.loadbar { display: flex; height: 34px; border: 2px solid #7a8794; border-radius: 8px; overflow: hidden; background: repeating-linear-gradient(45deg, #f3f5f7 0 8px, #e7ebef 8px 16px); margin: .4rem 0 .15rem; }
+.loadbar i { display: flex; align-items: center; justify-content: center; font-style: normal; font-weight: 700; color: #fff; background: #1f5f99; min-width: 3rem; }
+.loadbar i.l1 { background: #a8480f; }
+.loadbar span { flex: 1; display: flex; align-items: center; justify-content: center; color: #4a5866; font-weight: 700; white-space: nowrap; overflow: hidden; }
+.pairlist { display: flex; flex-direction: column; gap: .5rem; }
+.pairopt { display: flex; align-items: center; gap: .8rem; text-align: left; background: #fff; color: #1f2d3a; border: 2px solid #b9c5d0; border-radius: 12px; padding: .6rem .9rem; width: 100%; }
+.pairopt:hover { border-color: #2e7d32; background: #f1f9f2; }
+.pairopt.timed { border-color: #d9480f; background: #fff4ec; }
+.pairopt small { display: block; font-weight: 400; color: #4a5866; }
+.pairopt small b { display: inline; }
+.pairopt .pi { font-size: 1.8rem; } .pairopt .pt { flex: 1; min-width: 0; } .pairopt .pp { text-align: right; }
+.seqcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: .9rem; margin: .9rem 0; }
+.seqcard { border: 2px solid #b9c5d0; border-radius: 14px; padding: .7rem .9rem; background: #fff; display: flex; flex-direction: column; }
+.seqcard.best { border-color: #2e7d32; background: #f4fbf5; }
+.seqcard h3 { margin: 0 0 .4rem; }
+.seqcard ol { list-style: none; margin: 0; padding: 0; }
+.seqcard li { display: flex; gap: .6rem; align-items: flex-start; padding: .4rem 0; border-top: 1px solid #dde4ea; }
+.seqcard li > i { flex: none; width: 1.8rem; height: 1.8rem; border-radius: 50%; background: #1f3a5a; color: #fff; font-style: normal; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.seqcard li > div { flex: 1; min-width: 0; } .seqcard .sp { white-space: nowrap; }
+.seqsum { margin: .4rem 0; } .seqtank { margin-bottom: .5rem; } .seqcard > button { margin-top: auto; width: 100%; }
+.joinrow { display: flex; gap: 1rem; align-items: center; background: #eef7ee; border: 2px solid #8bc48f; border-radius: 12px; padding: .6rem .8rem; margin-bottom: .5rem; }
+.joinrow > div { flex: 1; min-width: 0; }
+.obtns button small { font-weight: 400; }
+.rstop { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: #fff; border: 3px solid #d9480f; }
+.rstop.ok { border-color: #2e7d32; }
+.rstop small { position: absolute; top: 15px; left: 50%; transform: translateX(-50%); font-size: .75rem; font-weight: 700; color: #4a5866; white-space: nowrap; }
+.road:has(.rstop) { margin-bottom: 1.1rem; }
+@media (max-width: 600px) { .joinrow, .pairopt { flex-wrap: wrap; } }
+.seqfuel { margin-top: .7rem; }

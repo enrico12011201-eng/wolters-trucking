@@ -254,6 +254,10 @@ function mapSvg(p) {
       [x, y] = subPolyPoint(paths[cur], f);
       const last = job.legs[job.legs.length - 1].to, [fx, fy] = cityPos(last);
       flags += `<g class="mflag" transform="translate(${fx},${fy}) scale(${km.toFixed(3)})"><path d="M0 0 V-30" stroke="#333" stroke-width="2.5"/><path d="M0 -30 L20 -24 L0 -17Z" fill="${p.color}" stroke="#fff" stroke-width="1"/></g>`;
+      if (job.next && job.legs.length > 1) {   // Zwischenstopp: erster von zwei Aufträgen
+        const [sx, sy] = cityPos(job.order.to);
+        flags += `<g class="mflag" transform="translate(${sx},${sy}) scale(${km.toFixed(3)})"><path d="M0 0 V-30" stroke="#333" stroke-width="2.5"/><path d="M0 -30 L20 -24 L0 -17Z" fill="#fff" stroke="${p.color}" stroke-width="2"/></g>`;
+      }
       const rest = job.legs.slice(cur).reduce((s, l) => s + l.km - l.done, 0), total = job.legs.reduce((s, l) => s + l.km, 0);
       label = `${Math.round((1 - rest / total) * 100)} %`;
       const pv = t.prev;

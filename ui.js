@@ -301,7 +301,9 @@ const VIEWS = {
     const ready = p.trucks.filter(t => truckReady(p, t));
     const mine = G.orders.filter(o => o.owner === null || o.owner === p.id);
     // Städte, in denen gerade eigene LKWs stehen (nicht unterwegs) – deren Aufträge kommen immer zuerst
-    const hereCities = [...new Set(p.trucks.filter(t => t.status !== 'unterwegs').map(t => t.city))];
+    // (auch LKWs, die heute beladen wurden, aber noch Platz für einen zweiten Auftrag haben)
+    const inCity = p.trucks.filter(t => t.status !== 'unterwegs' || (canLoadMore(t) && partnersFor(p, t, t.job.order).length));
+    const hereCities = [...new Set(inCity.map(t => t.city))];
     const sorters = {
       pay: (a, b) => b.pay - a.pay,
       km: (a, b) => a.km - b.km,
@@ -310,13 +312,13 @@ const VIEWS = {
     };
     // Zuerst Zeit- und Sonderaufträge, dann Aufträge, die ein freier LKW übernehmen kann
     // vor Ort annehmbar > per Leerfahrt erreichbar > Rest
-    const rank = o => ready.some(t => truckCanTake(t, o) && t.city === o.from) ? 2 : ready.some(t => truckCanTake(t, o)) ? 1 : 0;
+    const rank = o => ready.some(t => truckCanTake(t, o) && t.city === o.from) || p.trucks.some(t => canJoin(t, o)) ? 2 : ready.some(t => truckCanTake(t, o)) ? 1 : 0;
     const order = (a, b) => (!!b.timed - !!a.timed) || (b.special - a.special) || (rank(b) - rank(a)) || sorters[UI.orderSort](a, b);
     const row = (o, i) => {
-      const able = ready.filter(t => truckCanTake(t, o)), fits = able.filter(t => t.city === o.from);
+      const able = ready.filter(t => truckCanTake(t, o)), fits = able.filter(t => t.city === o.from), join = p.trucks.filter(t => canJoin(t, o));
       const types = fittingTypes(o.cargo, o.weight).map(T => T.name).join(', ');
       const pay = payFor(p, o), last = o.offerUntil <= G.day;
-      return `<li class="oitem ${o.special ? 'special' : ''} ${o.timed ? 'timed' : ''} ${fits.length ? 'fits' : 'nofit'}">
+      return `<li class="oitem ${o.special ? 'special' : ''} ${o.timed ? 'timed' : ''} ${fits.length || join.length ? 'fits' : 'nofit'}">
         <div class="onum">${i + 1}.</div>
         <div class="oicon" title="${CARGO[o.cargo].name}">${CARGO_ICON[o.cargo] || '📦'}</div>
         <div class="oroute"><b>${CITY[o.from].name} <span class="arrow">→</span> ${CITY[o.to].name}</b><small>${esc(o.firm)}</small>
@@ -325,13 +327,14 @@ const VIEWS = {
         <div class="opay"><b>${eur(pay)}</b><small>${num(pay / o.km)} € pro km</small></div>
         <div class="oact"><small class="${last ? 'bad-t' : 'muted'}">${last ? '⏰ nur noch heute' : `gilt bis ${fmtDate(o.offerUntil)}`}</small>
           ${fits.length ? `<button class="good" data-act="takeOrder" data-arg="${o.id}">✔ Annehmen</button><small class="good-t">📍 LKW vor Ort</small>`
+          : join.length ? `<button class="good" data-act="takeOrder" data-arg="${o.id}">➕ Dazuladen</button><small class="good-t">passt noch auf ${esc(join[0].name)}</small>`
           : able.length ? `<button data-act="takeOrder" data-arg="${o.id}">🚚 Leerfahrt hin</button><small class="muted">kein LKW in ${CITY[o.from].name}</small>`
           : `<small class="muted" title="Passende LKWs: ${types}">kein passender freier LKW<br>(braucht: ${types})</small>`}</div></li>`;
     };
     // 1) Aufträge aus den Städten, in denen die LKWs stehen
     const here = hereCities.map(c => {
       const list = mine.filter(o => o.from === c).sort(order);
-      const trucks = p.trucks.filter(t => t.status !== 'unterwegs' && t.city === c).map(t => esc(t.name)).join(', ');
+      const trucks = inCity.filter(t => t.city === c).map(t => esc(t.name) + (t.status === 'unterwegs' ? ` (beladen, noch ${num(r1(truckSpec(t).cap - loadedTons(t)))} t Platz)` : '')).join(', ');
       return `<div class="ohere-city"><h3>📍 ${CITY[c].name} <small class="muted">– hier steht ${trucks}</small></h3>
         <ol class="olist">${list.map(row).join('') || '<li class="oempty">Hier gibt es gerade keine Aufträge. Suchen Sie unten in anderen Städten.</li>'}</ol></div>`;
     }).join('');
@@ -539,14 +542,14 @@ function truckCard(p, t, idx = p.trucks.indexOf(t)) {
     const job = t.job, leg = job.legs[job.leg];
     const rest = job.legs.slice(job.leg).reduce((s, l) => s + l.km - l.done, 0);
     const totalKm = job.legs.reduce((s, l) => s + l.km, 0);
-    const eta = arrivalDay(rest, truckSpec(t), d, G.day, truckSpeed(p, t)) + t.waitDays;
     const target = job.legs[job.legs.length - 1].to;
     status = `<span class="tag go">unterwegs</span> ${leg.loaded ? 'beladen' : 'leer'} nach <b>${CITY[leg.to].name}</b>
-      ${job.order ? `<br><small>${CARGO[job.order.cargo].name} (${num(job.order.weight)} t) nach ${CITY[target].name} · ${eur(job.order.pay)}</small>` : ''}
-      ${roadBar(t, 1 - rest / totalKm, job.legs[0].from, target)}
-      <small>Noch ${num(Math.round(rest))} km · Ankunft ca. <b>${fmtDate(eta)}</b>${job.deadline !== null ? ` · ${job.order && job.order.timed ? '⏱️ Zeitauftrag bis' : 'Lieferfrist'} ${fmtDate(job.deadline)}${eta > job.deadline ? ' <span class="bad-t">⚠ wird knapp</span>' : ''}` : ''}</small>
+      ${job.order ? `<br><small>${job.next ? '1. ' : ''}${CARGO[job.order.cargo].name} (${num(job.order.weight)} t) nach ${CITY[job.order.to].name} · ${eur(job.order.pay)}</small>` : ''}
+      ${job.next ? `<br><small>2. ${CARGO[job.next.order.cargo].name} (${num(job.next.order.weight)} t) nach ${CITY[job.next.order.to].name} · ${eur(job.next.order.pay)}</small>` : ''}
+      ${roadBar(t, 1 - rest / totalKm, job.legs[0].from, target, stopMark(job))}
+      <small>Noch ${num(Math.round(rest))} km · ${jobEtas(p, t).map(e => `${job.legs.length > 1 && e.order ? CITY[e.to].name : 'Ankunft'} ca. <b>${fmtDate(e.eta)}</b>${e.deadline !== null ? ` · ${e.order && e.order.timed ? '⏱️ Zeitauftrag bis' : 'Lieferfrist'} ${fmtDate(e.deadline)}${e.eta > e.deadline ? ' <span class="bad-t">⚠ wird knapp</span>' : ''}` : ''}`).join('<br>')}</small>
       ${t.hold === G.day ? '<br><small class="warn-t">⏸ Macht heute Pause</small>' : t.waitDays ? `<br><small class="warn-t">Steht noch ${t.waitDays} Tag(e)</small>` : ''}`;
-    actions = `<div class="row actions"><button class="small ${t.hold === G.day ? 'primary' : ''}" data-act="holdTruck" data-arg="${t.id}" ${t.waitDays && t.hold !== G.day ? 'disabled' : ''}>${t.hold === G.day ? '▶ Doch heute weiterfahren' : '⏸ Heute Pause machen'}</button>
+    actions = `${canLoadMore(t) ? (n => n ? `<div class="row actions"><button class="good" data-act="addOrder" data-arg="${t.id}">➕ Zweiten Auftrag mitnehmen</button><span class="muted small">noch ${num(r1(S.cap - loadedTons(t)))} t Platz – ${n} ${n === 1 ? 'Auftrag passt' : 'Aufträge passen'}</span></div>` : '')(partnersFor(p, t, job.order).length) : ''}<div class="row actions"><button class="small ${t.hold === G.day ? 'primary' : ''}" data-act="holdTruck" data-arg="${t.id}" ${t.waitDays && t.hold !== G.day ? 'disabled' : ''}>${t.hold === G.day ? '▶ Doch heute weiterfahren' : '⏸ Heute Pause machen'}</button>
       <span class="muted small">z. B. um ein Unwetter aus dem Wetterbericht abzuwarten</span></div>`;
   } else if (t.status === 'werkstatt') {
     status = `<span class="tag wait">in der Werkstatt</span> in ${CITY[t.city].name}`;
@@ -743,12 +746,24 @@ function replayScene(m) {
   playScene(back.querySelector('.scenebox'), m.anim);
 }
 // Straßen-Fortschrittsbalken mit kleinem LKW
-function roadBar(t, f, from, to) {
+// Zwischenstopp (erster von zwei Aufträgen) als Punkt auf der Straße
+function stopMark(job) {
+  if (job.legs.length < 2 || !job.legs[0].loaded) return null;
+  return { pct: job.legs[0].km / job.legs.reduce((s, l) => s + l.km, 0) * 100, name: CITY[job.legs[0].to].name, done: job.leg > 0 };
+}
+// Ankunft und Frist für jede Ablieferung, die noch aussteht
+function jobEtas(p, t) {
+  const job = t.job, at = li => arrivalDay(job.legs.slice(job.leg, li + 1).reduce((s, l) => s + l.km - l.done, 0), truckSpec(t), driverOf(p, t), G.day, truckSpeed(p, t)) + t.waitDays;
+  const last = job.legs.length - 1;
+  if (!job.next) return [{ to: job.legs[last].to, eta: at(last), deadline: job.deadline, order: job.order }];
+  return [{ to: job.order.to, eta: at(job.leg), deadline: job.deadline, order: job.order }, { to: job.next.order.to, eta: at(last), deadline: job.next.deadline, order: job.next.order }];
+}
+function roadBar(t, f, from, to, stop = null) {
   const pct = clamp(f * 100, 0, 100);
   const a = ART[t.type];
   const icon = a ? sideSvg(t.type, truckLook(curP(), t), Math.round((a.side.w) / (a.side.x1 - a.side.x0) * 84), Math.round(a.side.x0 / (a.side.x1 - a.side.x0) * 84)) : '🚚';
   return `<div class="road"><span class="rcity">${CITY[from].name}</span>
-    <div class="lane"><div class="done" style="width:${pct}%"></div><div class="rtruck" style="left:${pct}%;transform:translateX(-${pct}%)"><div class="rclip">${icon}</div></div></div>
+    <div class="lane"><div class="done" style="width:${pct}%"></div>${stop ? `<div class="rstop ${stop.done ? 'ok' : ''}" style="left:${stop.pct}%" title="Zwischenstopp"><small>${stop.done ? '✔ ' : ''}${stop.name}</small></div>` : ''}<div class="rtruck" style="left:${pct}%;transform:translateX(-${pct}%)"><div class="rclip">${icon}</div></div></div>
     <span class="rcity">${CITY[to].name}</span></div>`;
 }
 // Übersicht aller LKWs mit Bild und Fortschritt
@@ -759,8 +774,8 @@ function fleetLive(p, compact = false) {
     if (t.status === 'unterwegs') {
       const job = t.job, rest = job.legs.slice(job.leg).reduce((s, l) => s + l.km - l.done, 0), total = job.legs.reduce((s, l) => s + l.km, 0);
       const target = job.legs[job.legs.length - 1].to, eta = arrivalDay(rest, truckSpec(t), d, G.day, truckSpeed(p, t)) + t.waitDays;
-      line = `${roadBar(t, 1 - rest / total, job.legs[0].from, target)}
-        <small>${job.order && !job.legs[job.leg].loaded ? `fährt erst leer nach ${CITY[job.legs[job.leg].to].name} zum Beladen · ` : ''}${job.order ? `${cargoIcon(job.order.cargo)} ${CARGO[job.order.cargo].name}` : 'Leerfahrt'} · ${Math.round((1 - rest / total) * 100)} % geschafft · noch ${num(Math.round(rest))} km · Ankunft ca. <b>${fmtDate(eta)}</b></small>`;
+      line = `${roadBar(t, 1 - rest / total, job.legs[0].from, target, stopMark(job))}
+        <small>${job.order && !job.legs[job.leg].loaded ? `fährt erst leer nach ${CITY[job.legs[job.leg].to].name} zum Beladen · ` : ''}${job.order ? `${cargoIcon(job.order.cargo)} ${CARGO[job.order.cargo].name}${job.next ? ` + ${cargoIcon(job.next.order.cargo)} ${CARGO[job.next.order.cargo].name}` : ''}` : 'Leerfahrt'} · ${Math.round((1 - rest / total) * 100)} % geschafft · noch ${num(Math.round(rest))} km · Ankunft ca. <b>${fmtDate(eta)}</b></small>`;
     } else if (t.status === 'werkstatt') line = `<span class="tag wait">🔧 in der Werkstatt</span> in ${CITY[t.city].name}`;
     else line = `<span class="tag">wartet</span> in <b>${CITY[t.city].name}</b>${truckReady(p, t) ? ' <a href="#" data-act="tab" data-arg="auftraege">→ Auftrag suchen</a>' : ''}`;
     return `<div class="fl">${truckThumb(t.type, 'small', true, truckLook(p, t))}<div class="grow"><b>${esc(t.name)}</b>${d ? ` <span class="who clickable" data-act="driverCard" data-arg="${d.id}">${avatarSvg(d, 30)} ${esc(d.name.split(' ')[0])}</span>` : ''}<br>${line}</div></div>`;
@@ -806,6 +821,7 @@ const ACTIONS = {
     showModal({ title: '🧑‍✈️ Aushilfe holen?', body: `<p class="big2">Eine Aushilfe fährt <b>${esc(t.name)}</b>, bis ${esc(d.name)} wieder da ist (${d.absent} Tag(e)).</p><p>Kosten: <b>${eur(tempCost(p, t))}</b> (${eur(TEMP_DAY)} pro Tag).</p>`,
       buttons: [{ label: 'Ja, Aushilfe holen', cls: 'primary', act: () => { if (hireTemp(p, t)) { toast(`Die Aushilfe ist da – ${t.name} kann wieder fahren.`); say('Weiter geht’s!'); } save(); render(); } }, { label: 'Nein, warten' }] });
   },
+  addOrder(arg) { const p = curP(), t = p.trucks.find(x => x.id === Number(arg)); if (t && canLoadMore(t)) partnerDialog(p, t, t.job.order); },
   takeOrder(arg) { orderDialog(curP(), G.orders.find(o => o.id === Number(arg))); },
   cityOrders(arg) { UI.orderCity = arg; ACTIONS.tab('auftraege'); },
   refuel(arg) { const [id, f] = String(arg).split(':'), fr = Number(f) || 1, p = curP(), t = p.trucks.find(x => x.id === Number(id)); const c = refuelTruck(p, t, 1, fr); toast(fuelToast(t, fr, c)); save(); render(); sayOne(SAY.refuel); },
@@ -948,25 +964,83 @@ const CHANGES = {
   },
 };
 
+const tankCell = (t, need) => {
+  const T = TTYPE[t.type], full = t.fuel >= T.tank - 1;
+  const st = t.fuel >= need ? '<small class="good-t">reicht</small>' : full ? '<small class="warn-t">unterwegs Tankstopp</small>' : '<small class="bad-t">⚠ reicht nicht!</small>';
+  return `⛽ <b>${Math.round(t.fuel / T.tank * 100)} %</b><br>${st}`;
+};
+// ---------- Zwei Aufträge auf einem LKW ----------
+// Balken: Wie voll ist der LKW?
+function loadBar(t, orders) {
+  const cap = truckSpec(t).cap, sum = r1(orders.reduce((s, o) => s + o.weight, 0)), free = r1(cap - sum);
+  return `<div class="loadbar">${orders.map((o, i) => `<i class="l${i}" style="width:${o.weight / cap * 100}%">${num(o.weight)} t</i>`).join('')}${free > 0 ? `<span>${free / cap > 0.17 ? `${num(free)} t frei` : ''}</span>` : ''}</div>
+    <small class="muted">${num(sum)} t von ${num(cap)} t geladen${free > 0 ? ` – noch ${num(free)} t frei` : ' – voll!'}</small>`;
+}
+// Schritt 1: zweiten Auftrag zum ersten (o) aussuchen
+function partnerDialog(p, t, o) {
+  const list = partnersFor(p, t, o).map(b => ({ b, plan: bestPair(p, t, o, b) })).sort((x, y) => y.plan.profit - x.plan.profit).slice(0, 12);
+  if (!list.length) { toast('Im Moment passt kein zweiter Auftrag dazu.'); return; }
+  const m = showModal({ title: `➕ Zweiter Auftrag für ${esc(t.name)}`, wide: true,
+    body: `<p><b>Schon dabei:</b> ${cargoIcon(o.cargo)} ${CARGO[o.cargo].name} nach <b>${CITY[o.to].name}</b></p>${loadBar(t, [o])}
+      <h3>Was soll noch mit?</h3>
+      <div class="pairlist">${list.map(({ b, plan }) => `<button class="pairopt ${b.timed ? 'timed' : ''}" data-partner="${b.id}">
+        <span class="pi">${cargoIcon(b.cargo)}</span>
+        <span class="pt"><b>${b.timed ? '⏱️ ' : ''}${CARGO[b.cargo].name} nach ${CITY[b.to].name}</b><small>${num(b.weight)} t · ${esc(b.firm)}${b.timed ? ` · Zeitauftrag bis ${fmtDate(b.due)}` : ''}</small></span>
+        <span class="pp"><b>+${eur(payFor(p, b))}</b><small>Gewinn zusammen ca. <b class="${plan.profit < 0 ? 'bad-t' : 'good-t'}">${eur(plan.profit)}</b> · ${plan.days} Tag(e)</small></span></button>`).join('')}</div>`,
+    buttons: [{ label: 'Abbrechen' }] });
+  m.querySelectorAll('[data-partner]').forEach(b => b.onclick = () => {
+    const o2 = G.orders.find(x => x.id === Number(b.dataset.partner)); m.remove();
+    if (o2) sequenceDialog(p, t, o, o2); else toast('Auftrag nicht mehr verfügbar.');
+  });
+}
+// Schritt 2: Reihenfolge wählen
+function sequenceDialog(p, t, o1, o2) {
+  const same = o1.to === o2.to, plans = [[o1, o2], [o2, o1]].slice(0, same ? 1 : 2).map(([a, b]) => ({ a, b, plan: pairPlan(p, t, a, b) }));
+  const best = plans.length > 1 && Math.abs(plans[0].plan.profit - plans[1].plan.profit) > 5 ? (plans[0].plan.profit > plans[1].plan.profit ? 0 : 1) : -1;
+  const lateTxt = s => !s.late ? '<span class="good-t">✔ pünktlich</span>' : s.o.timed ? '<span class="bad-t">⚠ zu spät – Strafe!</span>' : `<span class="bad-t">⚠ ${s.late} Tag${s.late > 1 ? 'e' : ''} zu spät – weniger Geld</span>`;
+  const card = ({ a, b, plan }, i) => `<div class="seqcard ${i === best ? 'best' : ''}">
+      <h3>${same ? `Beide nach ${CITY[a.to].name}` : `Zuerst ${CITY[a.to].name}`}${i === best ? ' <span class="tag go">⭐ lohnt sich mehr</span>' : ''}</h3>
+      <ol>${plan.stops.map((s, k) => `<li><i>${k + 1}</i><div><b>${cargoIcon(s.o.cargo)} ${CITY[s.o.to].name}</b> <small>${CARGO[s.o.cargo].name}, ${num(s.o.weight)} t</small><br>
+        <small>${s.km ? `${num(s.km)} km · ` : ''}Ankunft <b>${fmtDate(s.arrive)}</b> ${lateTxt(s)}</small></div><b class="sp ${s.late ? 'bad-t' : ''}">${eur(s.amount)}</b></li>`).join('')}</ol>
+      <p class="seqsum">🛣️ <b>${num(plan.total)} km</b> · ${plan.days} Tag(e)<br>Kosten ca. ${eur(plan.cost)} · Gewinn ca. <b class="${plan.profit < 0 ? 'bad-t' : 'good-t'}">${eur(plan.profit)}</b></p>
+      <div class="seqtank">${tankCell(t, plan.fuelL)}</div>
+      <button class="good" data-seq="${i}">🚚 So losfahren</button></div>`;
+  const m = showModal({ title: same ? '📦📦 Zwei Aufträge, ein Ziel' : '🔀 Welchen Auftrag zuerst?', wide: true,
+    body: `<p><b>${esc(t.name)}</b> lädt beides in ${CITY[o1.from].name}:</p>${loadBar(t, [o1, o2])}
+      <div class="ofuel seqfuel">${fuelButtons(p, t, f => `data-fuel="${t.id}" data-frac="${f}"`)}</div>
+      <div class="seqcards">${plans.map(card).join('')}</div>
+      <p class="muted small">Bei zwei Aufträgen geben die Kunden einen Tag mehr Zeit – nur bei Zeitaufträgen nicht.</p>`,
+    buttons: [{ label: 'Abbrechen' }] });
+  m.querySelectorAll('[data-fuel]').forEach(b => b.onclick = () => {
+    const fr = Number(b.dataset.frac) || 1, c = refuelTruck(p, t, 1, fr); toast(fuelToast(t, fr, c)); sayOne(SAY.refuel);
+    save(); m.remove(); render(); sequenceDialog(p, t, o1, o2);
+  });
+  m.querySelectorAll('[data-seq]').forEach(b => b.onclick = () => {
+    const { a, b: z } = plans[Number(b.dataset.seq)];
+    m.remove();
+    if (!acceptPair(p, t, a, z)) { toast('Das geht leider nicht mehr.'); render(); return; }
+    save(); render(); toast(`${t.name} fährt mit zwei Aufträgen los! 🚚`); sayOne(SAY.order);
+  });
+}
+
 function orderDialog(p, o) {
   if (!o) { toast('Dieser Auftrag ist leider nicht mehr da.'); render(); return; }
   const able = p.trucks.filter(t => truckReady(p, t) && truckCanTake(t, o));
   const here = able.filter(t => t.city === o.from).map(t => ({ t, plan: tripPlan(p, t, o) }));
   const away = able.filter(t => t.city !== o.from).map(t => ({ t, km: distKm(t.city, o.from) })).sort((a, b) => a.km - b.km);
   const from = CITY[o.from].name;
-  const tankCell = (t, need) => {
-    const T = TTYPE[t.type], full = t.fuel >= T.tank - 1;
-    const st = t.fuel >= need ? '<small class="good-t">reicht</small>' : full ? '<small class="warn-t">unterwegs Tankstopp</small>' : '<small class="bad-t">⚠ reicht nicht!</small>';
-    return `⛽ <b>${Math.round(t.fuel / T.tank * 100)} %</b><br>${st}`;
-  };
+  const joinable = p.trucks.filter(t => canJoin(t, o));
   const fuelBtn = t => TTYPE[t.type].tank - t.fuel < 1 ? '' : `<div class="ofuel">${fuelButtons(p, t, f => `data-fuel="${t.id}" data-frac="${f}"`)}</div>`;
+  const pairBtn = t => { const n = partnersFor(p, t, o).length; return n ? `<button data-pair="${t.id}">➕ Zweiten Auftrag mitnehmen<br><small>${n} ${n === 1 ? 'passt' : 'passen'} noch dazu</small></button>` : ''; };
   const hereRows = here.map(({ t, plan }) => `<tr>
     <td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}${t.trailer ? ' + Anhänger' : ''}${teamOn(p, t) ? ' · 👥 zu zweit' : ''}</small>${tuevOk(t) ? '' : '<br><small class="bad-t">⚠️ ohne TÜV – Polizei!</small>'}</td>
     <td>${tankCell(t, plan.fuelL)}</td>
     <td>${fmtDate(plan.arrive)}<br><small class="muted">${plan.days} Tag(e)</small>${o.timed ? (plan.arrive > o.due ? '<br><small class="bad-t">⚠ zu spät – Strafe!</small>' : '<br><small class="good-t">✔ pünktlich</small>') : ''}</td>
     <td class="r">${eur(plan.fuelCost + plan.maut)}<br><small class="muted">Diesel + Maut</small></td>
     <td class="r"><b class="${plan.profit < 0 ? 'bad-t' : 'good-t'}">${eur(plan.profit)}</b></td>
-    <td class="obtns">${fuelBtn(t)}<button class="good" data-pick="${t.id}">Losfahren</button></td></tr>`).join('');
+    <td class="obtns">${fuelBtn(t)}<button class="good" data-pick="${t.id}">Losfahren</button>${pairBtn(t)}</td></tr>`).join('');
+  const joinRows = joinable.map(t => `<div class="joinrow"><div><b>${esc(t.name)}</b> fährt heute nach ${CITY[t.job.order.to].name} (${CARGO[t.job.order.cargo].name})${loadBar(t, [t.job.order])}</div>
+    <button class="good" data-join="${t.id}">➕ Dazuladen</button></div>`).join('');
   const awayRows = away.map(({ t, km }) => {
     const arr = arrivalDay(km, truckSpec(t), driverOf(p, t), G.day, truckSpeed(p, t)), late = arr > o.offerUntil;
     return `<tr><td><b>${esc(t.name)}</b><br><small class="muted">${TTYPE[t.type].name}</small></td>
@@ -981,11 +1055,12 @@ function orderDialog(p, o) {
         : `<p class="muted small">Die Ware wird in <b>${from}</b> abgeholt. Lieferfrist: geplante Ankunft + ${o.slack} Tag(e) Puffer. Angebot gilt bis ${fmtDate(o.offerUntil)}.</p>`}
       ${here.length ? `<h3>🚚 Ihre LKWs in ${from}</h3><table><thead><tr><th>LKW</th><th>Tank</th><th>Ankunft</th><th class="r">Kosten</th><th class="r">Gewinn ca.*</th><th></th></tr></thead><tbody>${hereRows}</tbody></table>
         <p class="muted small">* nach Diesel, Maut und anteiligem Fahrerlohn. Getankt wird nur, wenn Sie auf „¼ Tank“, „½ Tank“ oder „Voll“ klicken!</p>`
-      : `<p class="ohint">📍 In <b>${from}</b> steht gerade kein passender freier LKW. Schicken Sie erst einen LKW leer dorthin – dann können Sie den Auftrag annehmen, wenn er noch da ist.</p>`}
+      : joinable.length ? '' : `<p class="ohint">📍 In <b>${from}</b> steht gerade kein passender freier LKW. Schicken Sie erst einen LKW leer dorthin – dann können Sie den Auftrag annehmen, wenn er noch da ist.</p>`}
+      ${joinable.length ? `<h3>➕ Auf diesem LKW ist noch Platz</h3>${joinRows}` : ''}
       ${away.length ? `<h3>${here.length ? 'Oder einen' : 'Einen'} LKW leer nach ${from} schicken</h3>
         <table><thead><tr><th>LKW</th><th>Steht in</th><th>Tank</th><th>Ankunft in ${from}</th><th></th></tr></thead><tbody>${awayRows}</tbody></table>
         <p class="muted small">Achtung: Der Auftrag wird nicht reserviert. Ein Mitspieler kann ihn vorher wegschnappen.</p>` : ''}
-      ${!able.length ? '<p class="bad-t">Sie haben keinen passenden freien LKW mit Fahrer für diesen Auftrag.</p>' : ''}`,
+      ${!able.length && !joinable.length ? '<p class="bad-t">Sie haben keinen passenden freien LKW mit Fahrer für diesen Auftrag.</p>' : ''}`,
     buttons: [{ label: 'Schließen' }] });
   const truck = b => p.trucks.find(x => x.id === Number(b));
   m.querySelectorAll('[data-fuel]').forEach(b => b.onclick = () => {
@@ -998,6 +1073,8 @@ function orderDialog(p, o) {
     if (!acceptOrder(p, t, o, false)) return;
     m.remove(); save(); render(); toast(`${t.name} fährt los! 🚚`); sayOne(SAY.order);
   });
+  m.querySelectorAll('[data-pair]').forEach(b => b.onclick = () => { const t = truck(b.dataset.pair); m.remove(); partnerDialog(p, t, o); });
+  m.querySelectorAll('[data-join]').forEach(b => b.onclick = () => { const t = truck(b.dataset.join); m.remove(); sequenceDialog(p, t, t.job.order, o); });
   m.querySelectorAll('[data-empty]').forEach(b => b.onclick = () => {
     const t = truck(b.dataset.empty);
     sendEmpty(p, t, o.from); m.remove(); save(); render(); toast(`${t.name} fährt leer nach ${from}.`); sayOne(SAY.move);
@@ -1019,6 +1096,7 @@ function showHelp() {
       <li><b>Karte:</b> Mit „＋ näher“ und „－ weiter weg“ oder dem Mausrad zoomen, mit gedrückter Maustaste verschieben.</li>
       <li><b>Fuhrpark:</b> Hier tanken Sie, bringen LKWs in die Werkstatt, kaufen neue Reifen oder verkaufen LKWs. Schlechter Zustand und alte Reifen führen zu Pannen!</li>
       <li><b>Abholen nur vor Ort:</b> Einen Auftrag kann nur ein LKW annehmen, der in der Abholstadt steht. Sonst schicken Sie ihn zuerst mit „Leerfahrt hin“ dorthin – der Auftrag wird aber nicht reserviert.</li>
+      <li><b>📦📦 Zwei Aufträge auf einmal:</b> Passen zwei Ladungen aus derselben Stadt zusammen auf einen LKW, können Sie beide mitnehmen („Zweiten Auftrag mitnehmen“). Dann wählen Sie, welcher zuerst gefahren wird. Es zählt die <b>Nutzlast</b>: Ein 7,5-Tonner kann 3 t laden, mit Anhänger 6,5 t.</li>
       <li><b>Tanken nicht vergessen!</b> Getankt wird nur, wenn Sie tanken – einen Viertel-Tank, einen halben Tank oder voll. Wer mit zu wenig Diesel losfährt, bleibt liegen und muss den Pannendienst bezahlen.</li>
       <li><b>Wetterbericht:</b> In der Zeitung steht, wo heute und morgen Unwetter, Glätte oder Staus sind. Mit „Heute Pause machen“ kann ein LKW das abwarten.</li>
       <li><b>Fahrer:</b> Jeder LKW braucht einen Fahrer. Fahrer wollen fair bezahlt werden – sonst kündigen sie. <b>Sie selbst</b> sind auch Fahrer (ohne Lohn) und können mit einem Lehrgang besser werden.</li>
