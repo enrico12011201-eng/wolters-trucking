@@ -118,14 +118,14 @@ const CARGO = {
 //  ins    = monatliche Versicherung, tires = Preis für neue Reifen,
 //  heavy  = gilt das Sonntagsfahrverbot (über 7,5 t)
 const TRUCK_TYPES = [
-  { id: 'tr',    name: 'Kleintransporter', klasse: '3,5 t', price: 38000,  cap: 1.2, cons: 11, tank: 80,  kmDay: 760, maut: 0,    fix: 180, ins: 90,  tires: 520,  heavy: false, cargo: ['pakete', 'stueck'] },
-  { id: 'p75',   name: 'Pritschen-LKW',    klasse: '7,5 t', price: 62000,  cap: 3,   cons: 17, tank: 150, kmDay: 720, maut: 0.10, fix: 260, ins: 140, tires: 900,  heavy: false, cargo: ['pakete', 'stueck', 'bau', 'moebel'] },
-  { id: 'k18',   name: 'Koffer-LKW',       klasse: '18 t',  price: 98000,  cap: 9,   cons: 24, tank: 300, kmDay: 690, maut: 0.22, fix: 380, ins: 210, tires: 1600, heavy: true,  cargo: ['pakete', 'stueck', 'moebel'] },
-  { id: 'kue18', name: 'Kühl-LKW',         klasse: '18 t',  price: 118000, cap: 8,   cons: 27, tank: 300, kmDay: 690, maut: 0.22, fix: 400, ins: 250, tires: 1600, heavy: true,  cargo: ['lebens', 'tk', 'pakete'] },
-  { id: 'sz',    name: 'Sattelzug Plane',  klasse: '40 t',  price: 145000, cap: 24,  cons: 31, tank: 600, kmDay: 660, maut: 0.34, fix: 520, ins: 320, tires: 2900, heavy: true,  cargo: ['stueck', 'bau', 'moebel', 'masch', 'pakete'] },
-  { id: 'kuesz', name: 'Kühl-Sattelzug',   klasse: '40 t',  price: 178000, cap: 22,  cons: 34, tank: 600, kmDay: 660, maut: 0.34, fix: 560, ins: 390, tires: 2900, heavy: true,  cargo: ['lebens', 'tk'] },
-  { id: 'tank',  name: 'Tank-Sattelzug',   klasse: '40 t',  price: 172000, cap: 25,  cons: 33, tank: 600, kmDay: 650, maut: 0.34, fix: 580, ins: 420, tires: 2900, heavy: true,  cargo: ['kraft', 'chemie'] },
-  { id: 'tief',  name: 'Tieflader',        klasse: '40 t',  price: 195000, cap: 30,  cons: 38, tank: 600, kmDay: 560, maut: 0.34, fix: 600, ins: 430, tires: 3400, heavy: true,  cargo: ['masch', 'bau'] },
+  { id: 'tr',    name: 'Kleintransporter', klasse: '4-Tonner', price: 38000,  cap: 4, cons: 11, tank: 80,  kmDay: 760, maut: 0,    fix: 180, ins: 90,  tires: 520,  heavy: false, cargo: ['pakete', 'stueck'] },
+  { id: 'p75',   name: 'Pritschen-LKW',    klasse: '7,5-Tonner', price: 62000,  cap: 7.5,   cons: 17, tank: 150, kmDay: 720, maut: 0.10, fix: 260, ins: 140, tires: 900,  heavy: false, cargo: ['pakete', 'stueck', 'bau', 'moebel'] },
+  { id: 'k18',   name: 'Koffer-LKW',       klasse: '12-Tonner', price: 98000,  cap: 12,   cons: 24, tank: 300, kmDay: 690, maut: 0.22, fix: 380, ins: 210, tires: 1600, heavy: true,  cargo: ['pakete', 'stueck', 'moebel'] },
+  { id: 'kue18', name: 'Kühl-LKW',         klasse: '12-Tonner', price: 118000, cap: 12,   cons: 27, tank: 300, kmDay: 690, maut: 0.22, fix: 400, ins: 250, tires: 1600, heavy: true,  cargo: ['lebens', 'tk', 'pakete'] },
+  { id: 'sz',    name: 'Sattelzug Plane',  klasse: '24-Tonner', price: 145000, cap: 24,  cons: 31, tank: 600, kmDay: 660, maut: 0.34, fix: 520, ins: 320, tires: 2900, heavy: true,  cargo: ['stueck', 'bau', 'moebel', 'masch', 'pakete'] },
+  { id: 'kuesz', name: 'Kühl-Sattelzug',   klasse: '22-Tonner', price: 178000, cap: 22,  cons: 34, tank: 600, kmDay: 660, maut: 0.34, fix: 560, ins: 390, tires: 2900, heavy: true,  cargo: ['lebens', 'tk'] },
+  { id: 'tank',  name: 'Tank-Sattelzug',   klasse: '25-Tonner', price: 172000, cap: 25,  cons: 33, tank: 600, kmDay: 650, maut: 0.34, fix: 580, ins: 420, tires: 2900, heavy: true,  cargo: ['kraft', 'chemie'] },
+  { id: 'tief',  name: 'Tieflader',        klasse: '30-Tonner', price: 195000, cap: 30,  cons: 38, tank: 600, kmDay: 560, maut: 0.34, fix: 600, ins: 430, tires: 3400, heavy: true,  cargo: ['masch', 'bau'] },
 ];
 
 const FIRST_NAMES_M = ['Klaus', 'Jürgen', 'Peter', 'Uwe', 'Dieter', 'Manfred', 'Werner', 'Heinz', 'Rolf', 'Bernd', 'Frank', 'Thomas',

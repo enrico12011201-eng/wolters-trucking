@@ -121,7 +121,7 @@ function calendarEntries(p, days = 21) {
     if (t.status === 'unterwegs' && t.job) {
       for (const e of jobEtas(p, t)) {
         add(e.eta, '🏁', `${t.name} kommt in ${CITY[e.to].name} an`);
-        if (e.deadline !== null) add(e.deadline, '⏰', `Lieferfrist für ${t.name}${t.job.next ? ` (${CITY[e.to].name})` : ''}`, e.eta > e.deadline ? 'bad' : '');
+        if (e.deadline !== null) add(e.deadline, '⏰', `Lieferfrist für ${t.name}${loadsOf(t.job).length > 1 ? ` (${CITY[e.to].name})` : ''}`, e.eta > e.deadline ? 'bad' : '');
       }
     }
     if (t.status === 'werkstatt') add(G.day + t.workshop, '🔧', `${t.name} kommt aus der Werkstatt`);
