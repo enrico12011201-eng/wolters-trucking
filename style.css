@@ -474,7 +474,7 @@ svg.logo { flex: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,.25)); vertical-
 .sheet-filters { display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; margin-bottom: .6rem; }
 .sheet-filters select { background: #fffef9; border-color: #c9c2a8; }
 .olist { list-style: none; margin: 0; padding: 0; }
-.oitem { position: relative; display: grid; grid-template-columns: 2.6rem minmax(0, 2.2fr) minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: .3rem .9rem; align-items: center;
+.oitem { position: relative; display: grid; grid-template-columns: 2.6rem minmax(0, 2.2fr) minmax(min-content, 1.2fr) minmax(max-content, 1fr) auto; gap: .3rem .9rem; align-items: center;
   padding: .7rem .2rem; border-bottom: 2px solid #c8dcef; }
 .oitem .onum { position: absolute; left: -3.6rem; width: 2.8rem; text-align: right; font-family: "Segoe Print", cursive; color: #9aa3ad; }
 .oitem .oicon { font-size: 1.9rem; grid-column: 1; text-align: center; }
@@ -973,3 +973,5 @@ td.obtns { white-space: nowrap; } td.obtns button { margin: .15rem 0 .15rem .3re
 .road:has(.rstop) { margin-bottom: 1.1rem; }
 @media (max-width: 700px) { .joinrow, .stops li { flex-wrap: wrap; } .addlist { grid-template-columns: 1fr; } }
 .modal:has(.loaddlg) .btns { position: sticky; bottom: -1.3rem; background: #fff; padding: .6rem 0 1rem; border-top: 1px solid #dde4ea; z-index: 2; }
+.oitem .opay b { white-space: nowrap; }
+.oitem .okombi { color: #1b4fa0; font-weight: 700; }

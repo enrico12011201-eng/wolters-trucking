@@ -307,8 +307,9 @@ function refreshOrders(daily) {
     let fit = G.orders.filter(o => o.from === t.city && o.owner === null && truckCanTake(t, o)).length;
     while (fit < need) { G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap })); fit++; }
     // Oft gibt es auch kleine Ladungen, von denen zwei oder drei zusammen auf den LKW passen
-    const n = chance(0.35) ? 3 : 2;
-    if (daily && chance(0.6)) for (let i = 0; i < 4 && !fitTogether(t, n); i++) G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap, part: 1 / n }));
+    // (am ersten Tag immer, damit man es gleich ausprobieren kann)
+    const n = daily && chance(0.35) ? 3 : 2;
+    if (!daily || chance(0.6)) for (let i = 0; i < 4 && !fitTogether(t, n); i++) G.orders.push(makeOrder(t.city, { cargo: pick(T.cargo), maxCap: T.cap, part: 1 / n }));
   }
   if (daily) addTimedOrders();
 }

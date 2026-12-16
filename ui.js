@@ -326,7 +326,7 @@ const VIEWS = {
         <div class="ocargo">${CARGO[o.cargo].name}<small>${num(o.weight)} t · ${num(o.km)} km</small></div>
         <div class="opay"><b>${eur(pay)}</b><small>${num(pay / o.km)} € pro km</small></div>
         <div class="oact"><small class="${last ? 'bad-t' : 'muted'}">${last ? '⏰ nur noch heute' : `gilt bis ${fmtDate(o.offerUntil)}`}</small>
-          ${fits.length ? `<button class="good" data-act="takeOrder" data-arg="${o.id}">✔ Annehmen</button><small class="good-t">📍 LKW vor Ort</small>`
+          ${fits.length ? `<button class="good" data-act="takeOrder" data-arg="${o.id}">✔ Annehmen</button><small class="good-t">📍 LKW vor Ort</small>${(n => n ? `<small class="okombi">➕ ${n === 1 ? 'ein weiterer passt' : `${n} weitere passen`} dazu</small>` : '')(Math.max(...fits.map(t => ordersFitting(p, t, [o]).length)))}`
           : join.length ? `<button class="good" data-act="takeOrder" data-arg="${o.id}">➕ Dazuladen</button><small class="good-t">passt noch auf ${esc(join[0].name)}</small>`
           : able.length ? `<button data-act="takeOrder" data-arg="${o.id}">🚚 Leerfahrt hin</button><small class="muted">kein LKW in ${CITY[o.from].name}</small>`
           : `<small class="muted" title="Passende LKWs: ${types}">kein passender freier LKW<br>(braucht: ${types})</small>`}</div></li>`;
